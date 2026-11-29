@@ -22,6 +22,7 @@ jobs:
       SERVICE_NAME: ${{ vars.GOOGLE_SERVICE_NAME }}
       ARTIFACT_REPOSITORY: ${{ vars.GOOGLE_ARTIFACT_REPOSITORY }}
       RUNTIME_SERVICE_ACCOUNT: ${{ vars.GOOGLE_RUNTIME_SERVICE_ACCOUNT }}
+      CLOUD_RUN_ACCESS: ${{ vars.GOOGLE_CLOUD_RUN_ACCESS }}
     steps:
       - name: Check out the commit
         uses: actions/checkout@v6

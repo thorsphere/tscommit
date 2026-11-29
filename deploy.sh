@@ -11,6 +11,17 @@ set -euo pipefail
 : "${REGION:?Must set REGION}"
 : "${SERVICE_NAME:?Must set SERVICE_NAME}"
 : "${RUNTIME_SERVICE_ACCOUNT:?Must set RUNTIME_SERVICE_ACCOUNT}"
+: "${CLOUD_RUN_ACCESS:?Must set CLOUD_RUN_ACCESS to public or private}"
+
+# Require an explicit access mode; private also removes any public invoker grant.
+case "$CLOUD_RUN_ACCESS" in
+  public) access_flags=(--no-invoker-iam-check) ;;
+  private) access_flags=(--invoker-iam-check --no-allow-unauthenticated) ;;
+  *)
+    printf 'Invalid CLOUD_RUN_ACCESS: expected public or private, got %s\n' "$CLOUD_RUN_ACCESS" >&2
+    exit 1
+    ;;
+esac
 
 # Use a same-named repository by default; the image name must match the service.
 repository="${ARTIFACT_REPOSITORY:-$SERVICE_NAME}"
@@ -19,9 +30,9 @@ image_uri="${REGION}-docker.pkg.dev/${PROJECT_ID}/${repository}/${SERVICE_NAME}"
 # Upload the Go module from the repository root, regardless of the working directory.
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 
-printf 'Deploying %s in %s (%s)...\n' "$SERVICE_NAME" "$REGION" "$PROJECT_ID"
+printf 'Deploying %s in %s (%s), access: %s...\n' "$SERVICE_NAME" "$REGION" "$PROJECT_ID" "$CLOUD_RUN_ACCESS"
 
-# Build the server package and attach Secret Manager references without changing invoker IAM.
+# Build the server package, attach Secret Manager references, and apply the selected access mode.
 gcloud run deploy "$SERVICE_NAME" \
   --project "$PROJECT_ID" \
   --region "$REGION" \
@@ -30,14 +41,26 @@ gcloud run deploy "$SERVICE_NAME" \
   --service-account "$RUNTIME_SERVICE_ACCOUNT" \
   --timeout 300s \
   --image "$image_uri" \
+  "${access_flags[@]}" \
   --update-secrets 'API_TOKEN=tscommit_api_token:latest,OPENROUTER_API_KEY=tscommit_openrouter_api_key:latest' \
   --quiet
 
-# Look up the canonical service URL without parsing human-readable output.
-service_url=$(gcloud run services describe "$SERVICE_NAME" \
-  --project "$PROJECT_ID" \
-  --region "$REGION" \
-  --format='value(status.url)')
-: "${service_url:?Deployment completed, but Cloud Run did not return a service URL}"
+# Verify public access without a Google identity token or application token.
+if [[ "$CLOUD_RUN_ACCESS" == public ]]; then
+  service_url=$(gcloud run services describe "$SERVICE_NAME" \
+    --project "$PROJECT_ID" \
+    --region "$REGION" \
+    --format='value(status.url)')
+  : "${service_url:?Deployment completed, but Cloud Run did not return a service URL}"
+  health_url="${service_url%/}/commit/healthz"
 
-printf 'Service URL: %s\nHealth endpoint: %s/commit/healthz\n' "$service_url" "$service_url"
+  # Retry transient errors, including IAM propagation, but require HTTP 200.
+  if ! status=$(curl --disable --silent --show-error --fail --output /dev/null \
+    --write-out '%{http_code}' --connect-timeout 5 --max-time 10 \
+    --retry 4 --retry-all-errors --retry-delay 2 "$health_url") || [[ "$status" != 200 ]]; then
+    printf 'Public health check failed for %s (HTTP %s); check Cloud Run access and ingress.\n' \
+      "$health_url" "${status:-unavailable}" >&2
+    exit 1
+  fi
+  printf 'Public health check passed: %s (HTTP 200)\n' "$health_url"
+fi

@@ -159,6 +159,15 @@ Generation defaults are fixed for consistency: max 16,000 completion
 tokens, temperature 0.3, low reasoning effort, and a 2-minute request
 timeout.
 
+### Cloud Run staging access
+
+Set `GOOGLE_CLOUD_RUN_ACCESS=public` in the GitHub `staging` environment.
+The workflow passes it to `deploy.sh` as `CLOUD_RUN_ACCESS`, which requires
+an explicit `public` or `private` value. Public deployments disable the Cloud Run
+Invoker IAM check and fail if `/commit/healthz` does not return HTTP 200
+without credentials. Ingress must allow requests from the GitHub runner.
+`POST /commit/generate` still requires the application's `API_TOKEN`.
+
 ---
 
 ## API reference
