@@ -12,6 +12,10 @@ set -euo pipefail
 : "${SERVICE_NAME:?Must set SERVICE_NAME}"
 : "${RUNTIME_SERVICE_ACCOUNT:?Must set RUNTIME_SERVICE_ACCOUNT}"
 
+# Use a same-named repository by default; the image name must match the service.
+repository="${ARTIFACT_REPOSITORY:-$SERVICE_NAME}"
+image_uri="${REGION}-docker.pkg.dev/${PROJECT_ID}/${repository}/${SERVICE_NAME}"
+
 # Upload the Go module from the repository root, regardless of the working directory.
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 
@@ -25,6 +29,7 @@ gcloud run deploy "$SERVICE_NAME" \
   --set-build-env-vars 'GOOGLE_BUILDABLE=./cmd/srv' \
   --service-account "$RUNTIME_SERVICE_ACCOUNT" \
   --timeout 300s \
+  --image "$image_uri" \
   --update-secrets 'API_TOKEN=tscommit_api_token:latest,OPENROUTER_API_KEY=tscommit_openrouter_api_key:latest' \
   --quiet
 

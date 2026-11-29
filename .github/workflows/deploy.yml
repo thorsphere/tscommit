@@ -20,6 +20,7 @@ jobs:
       PROJECT_ID: ${{ vars.GOOGLE_PROJECT_ID }}
       REGION: ${{ vars.GOOGLE_REGION }}
       SERVICE_NAME: ${{ vars.GOOGLE_SERVICE_NAME }}
+      ARTIFACT_REPOSITORY: ${{ vars.GOOGLE_ARTIFACT_REPOSITORY }}
       RUNTIME_SERVICE_ACCOUNT: ${{ vars.GOOGLE_RUNTIME_SERVICE_ACCOUNT }}
     steps:
       - name: Check out the commit
