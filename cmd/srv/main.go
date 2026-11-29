@@ -23,8 +23,6 @@ import (
 // main starts the tscommit Cloud Run service and blocks until shutdown. It
 // exits non-zero if the server cannot start or shuts down unsuccessfully.
 func main() {
-	// Set the logging level to Info for the service lifecycle.
-	tslog.SetLevel(tslog.InfoLevel)
 	// Set up a context that is canceled on interrupt or termination signals.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	// Release signal notification resources when the program exits.
