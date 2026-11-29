@@ -1,0 +1,45 @@
+name: Deploy staging
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: cloud-run-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: staging
+    env:
+      PROJECT_ID: ${{ vars.GOOGLE_PROJECT_ID }}
+      REGION: ${{ vars.GOOGLE_REGION }}
+      SERVICE_NAME: ${{ vars.GOOGLE_SERVICE_NAME }}
+      RUNTIME_SERVICE_ACCOUNT: ${{ vars.GOOGLE_RUNTIME_SERVICE_ACCOUNT }}
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_PROVIDER }}
+          service_account: ${{ vars.GOOGLE_DEPLOYER_SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+        with:
+          project_id: ${{ vars.GOOGLE_PROJECT_ID }}
+
+      - name: Deploy source to Cloud Run
+        run: |
+          chmod +x ./deploy.sh
+          ./deploy.sh
