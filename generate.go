@@ -54,8 +54,9 @@ func NewGenerator(cfg *Config) (*Generator, error) {
 // Generate returns a structured completion for diff using the generator's
 // sticky routing key. The result contains one validated Conventional Commits
 // message in Envelope.Findings, model confidence in [0, 1], the serving model
-// identifier, and provider-reported usage summed across all attempts. It is
-// purely non-interactive: it never prompts the user, touches the filesystem,
+// identifier, the configured reasoning effort (not measured effort), and
+// provider-reported usage summed across all attempts. It is purely
+// non-interactive: it never prompts the user, touches the filesystem,
 // invokes git, or wires HTTP handlers. Callers are responsible for bounding
 // diff size before calling Generate (for example, truncating git output in the
 // CLI or enforcing an HTTP request-body limit such as http.MaxBytesReader in a
