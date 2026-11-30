@@ -158,18 +158,20 @@ files.
 | `OPENROUTER_API_KEY` | Service and direct library users | OpenRouter credential. Keep it out of the CLI environment. |
 | `EDITOR` | no | Editor opened for the `edit` action (inherited from your shell/git setup). |
 
-Generation defaults are fixed for consistency: max 16,000 completion
-tokens, temperature 0.3, low reasoning effort, and a 2-minute provider
-request timeout. The API does not report reasoning effort, so the CLI
-shows `n/a` for that field.
+Generation defaults to a cap of 16,000 completion tokens, low reasoning
+effort, and a 2-minute provider request timeout. Temperature is unset, so
+the model or provider default applies.
 
 ### Generation response
 
 On success, `POST /commit/generate` returns `tsaiclient.JSONResult` as
 JSON, the same type returned by `Generator.Generate`. `Envelope.findings` contains
 exactly one validated commit message, and `Envelope.confidence` describes
-that finding. `Usage` sums provider-reported prompt, completion, reasoning,
-and total tokens, plus cost in USD, across all attempts for that request,
+that finding. `ReasoningEffort` is the effort configured for the request,
+not what the provider actually used. The CLI shows it next to the serving
+model, or shows `n/a` when the field is empty or absent. `Usage` sums
+provider-reported prompt, completion, reasoning, and total tokens, plus
+cost in USD, across all attempts for that request,
 including attempts rejected for invalid format or truncation. Failed requests
 use the HTTP error response, not a result with usage.
 
