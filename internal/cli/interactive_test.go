@@ -154,9 +154,10 @@ type genTurn struct {
 func okGen(text string, confidence float64) genTurn {
 	// Wrap the text, confidence, and completion metadata in a canned message.
 	return genTurn{msg: tsaiclient.JSONResult{
-		Envelope: tsaiclient.Envelope{Findings: []string{text}, Confidence: confidence},
-		Model:    "google/gemini-4-hydrogen",
-		Usage:    tsaiclient.Usage{TotalTokens: 320, Cost: 0.0025},
+		Envelope:        tsaiclient.Envelope{Findings: []string{text}, Confidence: confidence},
+		Model:           "google/gemini-4-hydrogen",
+		ReasoningEffort: "low",
+		Usage:           tsaiclient.Usage{TotalTokens: 320, Cost: 0.0025},
 	}}
 }
 
@@ -262,7 +263,7 @@ func TestRunContext(t *testing.T) {
 			wantCommits: []string{firstMsg},
 			wantCalls:   1,
 			wantConfCnt: 1,
-			wantOutText: "Diff: 33 chars | Model: google/gemini-4-hydrogen (n/a) | Tokens: 320 | Cost: $0.0025",
+			wantOutText: "Diff: 33 chars | Model: google/gemini-4-hydrogen (low) | Tokens: 320 | Cost: $0.0025",
 			input:       "y\n",
 		},
 		{
@@ -276,7 +277,7 @@ func TestRunContext(t *testing.T) {
 			wantCommits: []string{firstMsg},
 			wantCalls:   1,
 			wantConfCnt: 1,
-			wantOutText: "Diff: 100000 (Truncated) chars | Model: google/gemini-4-hydrogen (n/a) | Tokens: 320 | Cost: $0.0025",
+			wantOutText: "Diff: 100000 (Truncated) chars | Model: google/gemini-4-hydrogen (low) | Tokens: 320 | Cost: $0.0025",
 		},
 		{
 			name:        "enter accepts the default choice",
