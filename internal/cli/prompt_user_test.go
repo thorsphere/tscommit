@@ -66,14 +66,14 @@ func TestPromptUserSelects(t *testing.T) {
 			}
 			// Call the function under test.
 			res := tsaiclient.JSONResult{
-				Envelope: tsaiclient.Envelope{Findings: []string{"feat(x): xyz"}, Confidence: 0.92},
-				Model:    "google/gemini-4-hydrogen",
-				Usage:    tsaiclient.Usage{TotalTokens: 320, Cost: 0.0025},
+				Envelope:        tsaiclient.Envelope{Findings: []string{"feat(x): xyz"}, Confidence: 0.92},
+				Model:           "google/gemini-4-hydrogen",
+				ReasoningEffort: "high",
+				Usage:           tsaiclient.Usage{TotalTokens: 320, Cost: 0.0025},
 			}
 			// Invoke promptUser with AI metadata display enabled.
 			got, err := cli.PromptUser(context.Background(), p, cli.PromptParams{
 				Message:   res,
-				Effort:    "high",
 				DiffChars: 1420,
 				ShowAI:    true,
 			})
@@ -145,7 +145,6 @@ func TestPromptUserWarns(t *testing.T) {
 			// Call the function under test.
 			_, err := cli.PromptUser(context.Background(), p, cli.PromptParams{
 				Message:   tsaiclient.JSONResult{Envelope: tsaiclient.Envelope{Findings: []string{tc.msg}, Confidence: 0.85}, Model: "m1"},
-				Effort:    "high",
 				DiffChars: 42,
 				ShowAI:    true,
 			})
@@ -236,7 +235,6 @@ func TestPromptUserErrors(t *testing.T) {
 			// Call the function under test.
 			got, err := cli.PromptUser(tc.ctx, p, cli.PromptParams{
 				Message:   tsaiclient.JSONResult{Envelope: tsaiclient.Envelope{Findings: []string{"feat(x): xyz"}, Confidence: 0.9}},
-				Effort:    "high",
 				DiffChars: 42,
 				ShowAI:    true,
 			})
@@ -261,7 +259,7 @@ func TestPromptUserConfidence(t *testing.T) {
 	cases := []struct {
 		name        string  // The scenario name.
 		confidence  float64 // The confidence score supplied to promptUser.
-		effort      string  // The reasoning effort supplied to promptUser.
+		effort      string  // The configured reasoning effort in the completion result.
 		truncated   bool    // Whether the staged diff was truncated.
 		showAI      bool    // Whether AI summary and confidence display is enabled.
 		wantSummary string  // The expected rendered summary header; empty when omitted.
@@ -295,14 +293,14 @@ func TestPromptUserConfidence(t *testing.T) {
 			msg := "feat(api)!: drop v1"
 			// Build the structured result for the call.
 			res := tsaiclient.JSONResult{
-				Envelope: tsaiclient.Envelope{Findings: []string{msg}, Confidence: tc.confidence},
-				Model:    "m1",
-				Usage:    tsaiclient.Usage{TotalTokens: 80, Cost: 0.001},
+				Envelope:        tsaiclient.Envelope{Findings: []string{msg}, Confidence: tc.confidence},
+				Model:           "m1",
+				ReasoningEffort: tc.effort,
+				Usage:           tsaiclient.Usage{TotalTokens: 80, Cost: 0.001},
 			}
 			// Execute promptUser under test.
 			if _, err := cli.PromptUser(context.Background(), p, cli.PromptParams{
 				Message:   res,
-				Effort:    tc.effort,
 				DiffChars: 500,
 				Truncated: tc.truncated,
 				ShowAI:    tc.showAI,
@@ -401,7 +399,6 @@ func TestFormatSummary(t *testing.T) {
 		name      string                // The scenario name.
 		diffChars int                   // The diff character count.
 		truncated bool                  // Whether the diff was truncated.
-		effort    string                // The configured reasoning effort.
 		res       tsaiclient.JSONResult // The generation result metadata.
 		want      string                // The expected summary line.
 	}{
@@ -409,23 +406,20 @@ func TestFormatSummary(t *testing.T) {
 			name:      "full metadata without truncation",
 			diffChars: 1420,
 			truncated: false,
-			effort:    "high",
-			res:       tsaiclient.JSONResult{Model: "google/gemini-4-hydrogen", Usage: tsaiclient.Usage{TotalTokens: 320, Cost: 0.0025}},
+			res:       tsaiclient.JSONResult{Model: "google/gemini-4-hydrogen", ReasoningEffort: "high", Usage: tsaiclient.Usage{TotalTokens: 320, Cost: 0.0025}},
 			want:      "Diff: 1420 chars | Model: google/gemini-4-hydrogen (high) | Tokens: 320 | Cost: $0.0025",
 		},
 		{
 			name:      "truncated diff adds marker",
 			diffChars: 100000,
 			truncated: true,
-			effort:    "low",
-			res:       tsaiclient.JSONResult{Model: "openai/gpt-5", Usage: tsaiclient.Usage{TotalTokens: 1500, Cost: 0.015}},
+			res:       tsaiclient.JSONResult{Model: "openai/gpt-5", ReasoningEffort: "low", Usage: tsaiclient.Usage{TotalTokens: 1500, Cost: 0.015}},
 			want:      "Diff: 100000 (Truncated) chars | Model: openai/gpt-5 (low) | Tokens: 1500 | Cost: $0.015",
 		},
 		{
 			name:      "unreported metadata uses n/a and zero cost without scientific notation",
 			diffChars: 42,
 			truncated: false,
-			effort:    "",
 			res:       tsaiclient.JSONResult{},
 			want:      "Diff: 42 chars | Model: n/a (n/a) | Tokens: 0 | Cost: $0",
 		},
@@ -433,7 +427,6 @@ func TestFormatSummary(t *testing.T) {
 			name:      "empty effort falls back to n/a after the model",
 			diffChars: 80,
 			truncated: false,
-			effort:    "",
 			res:       tsaiclient.JSONResult{Model: "m1", Usage: tsaiclient.Usage{TotalTokens: 12, Cost: 0.000042}},
 			want:      "Diff: 80 chars | Model: m1 (n/a) | Tokens: 12 | Cost: $0.000042",
 		},
@@ -441,8 +434,7 @@ func TestFormatSummary(t *testing.T) {
 			name:      "sub-cent micro cost avoids scientific notation",
 			diffChars: 80,
 			truncated: false,
-			effort:    "medium",
-			res:       tsaiclient.JSONResult{Model: "m1", Usage: tsaiclient.Usage{TotalTokens: 12, Cost: 0.000042}},
+			res:       tsaiclient.JSONResult{Model: "m1", ReasoningEffort: "medium", Usage: tsaiclient.Usage{TotalTokens: 12, Cost: 0.000042}},
 			want:      "Diff: 80 chars | Model: m1 (medium) | Tokens: 12 | Cost: $0.000042",
 		},
 	}
@@ -452,7 +444,6 @@ func TestFormatSummary(t *testing.T) {
 			// Render the summary line under test.
 			got := cli.FormatSummary(cli.PromptParams{
 				Message:   tc.res,
-				Effort:    tc.effort,
 				DiffChars: tc.diffChars,
 				Truncated: tc.truncated,
 			})
