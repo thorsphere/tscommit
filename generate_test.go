@@ -6,15 +6,15 @@ package tscommit_test
 
 // Import packages
 import (
-	"context"       // Import the context package for cancellation and deadlines.
-	"encoding/json" // Import the json package for Message JSON round-trip tests.
-	"errors"        // Import the errors package for sentinel error creation.
-	"fmt"           // Import the fmt package for formatting values in failure diagnostics.
-	"strings"       // Import the strings package for substring assertions.
-	"testing"       // Import the testing package for table-driven unit tests.
+	"context" // Import the context package for cancellation and deadlines.
+	"errors"  // Import the errors package for sentinel error creation.
+	"fmt"     // Import the fmt package for formatting values in failure diagnostics.
+	"strings" // Import the strings package for substring assertions.
+	"testing" // Import the testing package for table-driven unit tests.
 
-	"github.com/thorsphere/tscommit" // Import the tscommit package under test.
-	"github.com/thorsphere/tserr"    // Import the tserr package for error reporting.
+	"github.com/thorsphere/tsaiclient" // Import the tsaiclient package for structured results and usage.
+	"github.com/thorsphere/tscommit"   // Import the tscommit package under test.
+	"github.com/thorsphere/tserr"      // Import the tserr package for error reporting.
 )
 
 // sessionIDFrom extracts the session ID from a request rendering recorded
@@ -144,29 +144,25 @@ func TestGeneratorGenerate(t *testing.T) {
 	providerErr := errors.New("upstream unavailable")
 	// Define the test cases.
 	cases := []struct {
-		name        string             // The scenario name.
-		nilGen      bool               // When true, invoke Generate on a nil *Generator.
-		zeroGen     bool               // When true, invoke Generate on a zero-value Generator{}.
-		nilCtx      bool               // When true, pass a nil context.
-		diffs       []string           // The diffs passed to sequential Generate calls on one Generator.
-		script      []chatTurn         // The scripted provider turns across all calls.
-		want        []tscommit.Message // The expected Message values per call, in order.
-		wantErr     bool               // Whether the final call must return an error.
-		wantErrText string             // Substring the returned error must contain.
-		wantCalls   int                // The expected total number of provider calls.
-		wantSticky  bool               // Whether all provider calls must share one non-empty session ID.
+		name        string                  // The scenario name.
+		nilGen      bool                    // When true, invoke Generate on a nil *Generator.
+		zeroGen     bool                    // When true, invoke Generate on a zero-value Generator{}.
+		nilCtx      bool                    // When true, pass a nil context.
+		diffs       []string                // The diffs passed to sequential Generate calls on one Generator.
+		script      []chatTurn              // The scripted provider turns across all calls.
+		want        []tsaiclient.JSONResult // The expected results per call, in order.
+		wantErr     bool                    // Whether the final call must return an error.
+		wantErrText string                  // Substring the returned error must contain.
+		wantCalls   int                     // The expected total number of provider calls.
+		wantSticky  bool                    // Whether all provider calls must share one non-empty session ID.
 	}{
 		{
 			name:   "single call returns message and confidence",
 			diffs:  []string{"diff --git a/a.go b/a.go\n"},
 			script: []chatTurn{okTurnMeta("feat(core): add generator", 0.91, "google/gemini-4-hydrogen", 320, 0.5)},
-			want: []tscommit.Message{{
-				Text:        "feat(core): add generator",
-				Confidence:  0.91,
-				Model:       "google/gemini-4-hydrogen",
-				TotalTokens: 320,
-				Cost:        0.5,
-			}},
+			want: []tsaiclient.JSONResult{
+				expectedResult("feat(core): add generator", 0.91, "google/gemini-4-hydrogen", tsaiclient.Usage{TotalTokens: 320, Cost: 0.5}),
+			},
 			wantCalls: 1,
 		},
 		{
@@ -176,9 +172,9 @@ func TestGeneratorGenerate(t *testing.T) {
 				okTurnMeta("feat(core): add generator", 0.85, "m1", 100, 0.125),
 				okTurnMeta("fix(core): handle empty diff", 0.93, "m2", 50, 0.25),
 			},
-			want: []tscommit.Message{
-				{Text: "feat(core): add generator", Confidence: 0.85, Model: "m1", TotalTokens: 100, Cost: 0.125},
-				{Text: "fix(core): handle empty diff", Confidence: 0.93, Model: "m2", TotalTokens: 50, Cost: 0.25},
+			want: []tsaiclient.JSONResult{
+				expectedResult("feat(core): add generator", 0.85, "m1", tsaiclient.Usage{TotalTokens: 100, Cost: 0.125}),
+				expectedResult("fix(core): handle empty diff", 0.93, "m2", tsaiclient.Usage{TotalTokens: 50, Cost: 0.25}),
 			},
 			wantCalls:  2,
 			wantSticky: true,
@@ -190,18 +186,14 @@ func TestGeneratorGenerate(t *testing.T) {
 				okTurnMeta("invalid header without scope", 0.4, "m1", 10, 0.125),
 				okTurnMeta("feat(core): add generator", 0.89, "m2", 20, 0.25),
 			},
-			want: []tscommit.Message{{
-				Text:        "feat(core): add generator",
-				Confidence:  0.89,
-				Model:       "m2",
-				TotalTokens: 30,
-				Cost:        0.375,
-			}},
+			want: []tsaiclient.JSONResult{
+				expectedResult("feat(core): add generator", 0.89, "m2", tsaiclient.Usage{TotalTokens: 30, Cost: 0.375}),
+			},
 			wantCalls:  2,
 			wantSticky: true,
 		},
 		{
-			name:  "validation failure on all attempts returns error and zero Message",
+			name:  "validation failure on all attempts returns error and zero result",
 			diffs: []string{"diff --git a/a.go b/a.go\n"},
 			script: []chatTurn{
 				okTurnMeta("wip: missing scope", 0.5, "m1", 10, 0.125),
@@ -295,26 +287,26 @@ func TestGeneratorGenerate(t *testing.T) {
 				ctx = nil
 			}
 			// Execute each diff against the same generator instance.
-			var gotMsgs []tscommit.Message
+			var gotResults []tsaiclient.JSONResult
 			// Record the latest error returned by Generate.
 			var lastErr error
 			// Iterate through every scripted diff on the single Generator.
 			for _, d := range tc.diffs {
 				// Invoke Generate for the current diff.
-				msg, err := gen.Generate(ctx, d)
+				result, err := gen.Generate(ctx, d)
 				// Record the error from this invocation.
 				lastErr = err
-				// Stop on error and verify the zero-value Message contract.
+				// Stop on error and verify the zero-result contract.
 				if err != nil {
-					// Fail if a non-zero Message leaked on error.
-					if msg != (tscommit.Message{}) {
-						t.Errorf("Generate message on error = %+v, want zero Message{}", msg)
+					// Fail if a non-zero result leaked on error.
+					if !equalResult(result, tsaiclient.JSONResult{}) {
+						t.Errorf("Generate result on error = %+v, want zero JSONResult", result)
 					}
 					// Stop calling Generate after the expected failure.
 					break
 				}
-				// Collect the returned Message for comparison.
-				gotMsgs = append(gotMsgs, msg)
+				// Collect the returned result for comparison.
+				gotResults = append(gotResults, result)
 			}
 			// Check error presence and text.
 			if tc.wantErr {
@@ -330,15 +322,15 @@ func TestGeneratorGenerate(t *testing.T) {
 				if lastErr != nil {
 					t.Error(tserr.NilExpected(&tserr.NilExpectedArgs{Op: "Generator.Generate", Err: lastErr}))
 				}
-				// Compare the collected composite Message slice against expectations.
-				if len(gotMsgs) != len(tc.want) {
-					t.Errorf("Generate results = %+v, want %+v", gotMsgs, tc.want)
+				// Compare the collected results against expectations.
+				if len(gotResults) != len(tc.want) {
+					t.Errorf("Generate results = %+v, want %+v", gotResults, tc.want)
 				} else {
-					// Compare each returned Message value against the expected one.
+					// Compare each returned result against the expected one.
 					for i := range tc.want {
-						// Fail if any field of the composite Message differs.
-						if gotMsgs[i] != tc.want[i] {
-							t.Errorf("Generate[%d] = %+v, want %+v", i, gotMsgs[i], tc.want[i])
+						// Fail if any result field differs.
+						if !equalResult(gotResults[i], tc.want[i]) {
+							t.Errorf("Generate[%d] = %+v, want %+v", i, gotResults[i], tc.want[i])
 						}
 					}
 				}
@@ -364,42 +356,5 @@ func TestGeneratorGenerate(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// TestMessageJSON tests that Message marshals to and unmarshals from JSON with
-// the exact snake_case keys text, confidence, model, total_tokens, and cost.
-func TestMessageJSON(t *testing.T) {
-	// Build a Message carrying every field.
-	msg := tscommit.Message{
-		Text:        "feat(core): add generator",
-		Confidence:  0.9,
-		Model:       "google/gemini-4-hydrogen",
-		TotalTokens: 320,
-		Cost:        0.5,
-	}
-	// Marshal the message to JSON.
-	data, err := json.Marshal(msg)
-	// Fail on any marshaling error.
-	if err != nil {
-		t.Error(tserr.NilExpected(&tserr.NilExpectedArgs{Op: "json.Marshal", Err: err}))
-		return
-	}
-	// The wire shape must carry the exact snake_case keys in struct order.
-	wantJSON := `{"text":"feat(core): add generator","confidence":0.9,"model":"google/gemini-4-hydrogen","total_tokens":320,"cost":0.5}`
-	// Compare the marshaled JSON against the expected wire shape.
-	if got := string(data); got != wantJSON {
-		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "Message JSON", Actual: got, Want: wantJSON}))
-	}
-	// Unmarshal the JSON back into a Message.
-	var round tscommit.Message
-	// Fail on any unmarshaling error.
-	if err := json.Unmarshal(data, &round); err != nil {
-		t.Error(tserr.NilExpected(&tserr.NilExpectedArgs{Op: "json.Unmarshal", Err: err}))
-		return
-	}
-	// The round-tripped message must equal the original.
-	if round != msg {
-		t.Errorf("Message round trip = %+v, want %+v", round, msg)
 	}
 }
