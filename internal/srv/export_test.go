@@ -9,12 +9,13 @@ import (
 	"context"  // Import the context package for the seam signatures.
 	"net/http" // Import the net/http package for the handler type.
 
-	"github.com/thorsphere/lpsrv"    // Import the lpsrv package for the server option type.
-	"github.com/thorsphere/tscommit" // Import the tscommit package for generator and message types.
+	"github.com/thorsphere/lpsrv"      // Import the lpsrv package for the server option type.
+	"github.com/thorsphere/tsaiclient" // Import the tsaiclient package for the structured result type.
+	"github.com/thorsphere/tscommit"   // Import the tscommit package for the generator type.
 )
 
 // SetGenerateMessage replaces the generation seam and returns a restore function.
-func SetGenerateMessage(fn func(context.Context, *tscommit.Generator, string) (tscommit.Message, error)) func() {
+func SetGenerateMessage(fn func(context.Context, *tscommit.Generator, string) (tsaiclient.JSONResult, error)) func() {
 	// Save the original seam.
 	prev := generateMessage
 	// Install the test seam.

@@ -16,7 +16,8 @@ import (
 	"time"              // Import the time package for deadline and timeout checks.
 
 	"github.com/thorsphere/lpsrv"                 // Import the lpsrv package for inspecting lifecycle options without a listener.
-	"github.com/thorsphere/tscommit"              // Import the tscommit package for generator and message types.
+	"github.com/thorsphere/tsaiclient"            // Import the tsaiclient package for structured response fixtures.
+	"github.com/thorsphere/tscommit"              // Import the tscommit package for the generator type.
 	"github.com/thorsphere/tscommit/internal/srv" // Import the srv package under test.
 	"github.com/thorsphere/tserr"                 // Import the tserr package for test errors.
 )
@@ -113,25 +114,29 @@ func TestCommitServerRoutes(t *testing.T) {
 		internal  = "Internal Server Error\n"          // The sanitized HTTP 500 response body.
 	)
 	// Define the provider response expected from successful generation.
-	msg := tscommit.Message{Text: "feat(srv): add endpoint", Confidence: 0.9, Model: "test-model", TotalTokens: 320, Cost: 0.0025}
+	msg := tsaiclient.JSONResult{
+		Envelope: tsaiclient.Envelope{Findings: []string{"feat(srv): add endpoint"}, Confidence: 0.9},
+		Model:    "test-model",
+		Usage:    tsaiclient.Usage{PromptTokens: 240, CompletionTokens: 80, ReasoningTokens: 60, TotalTokens: 320, Cost: 0.0025},
+	}
 	// Construct a request that fills the body limit exactly.
 	limitDiff := strings.Repeat("x", (128<<10)-len(`{"diff":""}`))
 	// Describe requests and the service-visible behavior they must produce.
 	cases := []struct {
-		name       string           // The scenario name.
-		method     string           // The HTTP method sent to the server.
-		path       string           // The route sent to the server.
-		auth       []string         // The Authorization header values.
-		body       string           // The raw request body.
-		wantStatus int              // The expected HTTP status.
-		wantAllow  string           // The expected Allow header.
-		wantAuth   string           // The expected authentication challenge.
-		wantBody   string           // The expected exact response body when checkBody is set.
-		checkBody  bool             // Whether to compare the entire response body.
-		wantDetail string           // A diagnostic expected within the structured client error.
-		wantDiff   string           // The diff passed to generation, or empty for no call.
-		genErr     error            // The simulated generation failure.
-		genMessage tscommit.Message // The simulated provider response.
+		name       string                // The scenario name.
+		method     string                // The HTTP method sent to the server.
+		path       string                // The route sent to the server.
+		auth       []string              // The Authorization header values.
+		body       string                // The raw request body.
+		wantStatus int                   // The expected HTTP status.
+		wantAllow  string                // The expected Allow header.
+		wantAuth   string                // The expected authentication challenge.
+		wantBody   string                // The expected exact response body when checkBody is set.
+		checkBody  bool                  // Whether to compare the entire response body.
+		wantDetail string                // A diagnostic expected within the structured client error.
+		wantDiff   string                // The diff passed to generation, or empty for no call.
+		genErr     error                 // The simulated generation failure.
+		genMessage tsaiclient.JSONResult // The simulated generation result.
 	}{
 		{name: "health GET", method: http.MethodGet, path: health, wantStatus: 200, wantBody: "ok\n", checkBody: true},
 		{name: "health HEAD", method: http.MethodHead, path: health, wantStatus: 200, checkBody: true},
@@ -152,8 +157,8 @@ func TestCommitServerRoutes(t *testing.T) {
 		{name: "one byte over limit", method: http.MethodPost, path: generate, auth: []string{bearer}, body: `{"diff":"` + limitDiff + `x"}`, wantStatus: 413},
 		{name: "padding over limit", method: http.MethodPost, path: generate, auth: []string{bearer}, body: `{"diff":"` + limitDiff + `"} `, wantStatus: 413},
 		{name: "generation failure is sanitized", method: http.MethodPost, path: generate, auth: []string{bearer}, body: validBody, wantStatus: 500, wantBody: internal, checkBody: true, wantDiff: diff, genErr: errors.New("private provider diagnostic")},
-		{name: "encoding failure is sanitized", method: http.MethodPost, path: generate, auth: []string{bearer}, body: validBody, wantStatus: 500, wantBody: internal, checkBody: true, wantDiff: diff, genMessage: tscommit.Message{Confidence: math.NaN()}},
-		{name: "successful generation", method: http.MethodPost, path: generate, auth: []string{"bearer swordfish"}, body: validBody + " \n", wantStatus: 200, wantBody: `{"text":"feat(srv): add endpoint","confidence":0.9,"model":"test-model","total_tokens":320,"cost":0.0025}`, checkBody: true, wantDiff: diff, genMessage: msg},
+		{name: "encoding failure is sanitized", method: http.MethodPost, path: generate, auth: []string{bearer}, body: validBody, wantStatus: 500, wantBody: internal, checkBody: true, wantDiff: diff, genMessage: tsaiclient.JSONResult{Envelope: tsaiclient.Envelope{Confidence: math.NaN()}}},
+		{name: "successful generation", method: http.MethodPost, path: generate, auth: []string{"bearer swordfish"}, body: validBody + " \n", wantStatus: 200, wantBody: `{"Envelope":{"findings":["feat(srv): add endpoint"],"confidence":0.9},"Model":"test-model","Truncated":false,"Usage":{"PromptTokens":240,"CompletionTokens":80,"ReasoningTokens":60,"TotalTokens":320,"Cost":0.0025}}`, checkBody: true, wantDiff: diff, genMessage: msg},
 	}
 	// Exercise each case through the registered routes.
 	for _, tc := range cases {
@@ -173,7 +178,7 @@ func TestCommitServerRoutes(t *testing.T) {
 			// Record generation calls for the current request.
 			calls := 0
 			// Replace the provider seam to capture input and return the scripted result.
-			t.Cleanup(srv.SetGenerateMessage(func(gotCtx context.Context, gen *tscommit.Generator, gotDiff string) (tscommit.Message, error) {
+			t.Cleanup(srv.SetGenerateMessage(func(gotCtx context.Context, gen *tscommit.Generator, gotDiff string) (tsaiclient.JSONResult, error) {
 				// Record the invocation.
 				calls++
 				// Check that the request context reaches generation.
@@ -299,7 +304,7 @@ func TestRunContext(t *testing.T) {
 				// Record the earliest possible request deadline.
 				earliestDeadline := time.Now().Add(wantRequest)
 				// Check the request deadline that the configured server installs.
-				t.Cleanup(srv.SetGenerateMessage(func(reqCtx context.Context, _ *tscommit.Generator, _ string) (tscommit.Message, error) {
+				t.Cleanup(srv.SetGenerateMessage(func(reqCtx context.Context, _ *tscommit.Generator, _ string) (tsaiclient.JSONResult, error) {
 					// Read the request deadline.
 					deadline, ok := reqCtx.Deadline()
 					// Ensure the request got the service budget rather than the toolkit default.
@@ -308,7 +313,7 @@ func TestRunContext(t *testing.T) {
 						t.Errorf("request deadline present: %t, deadline: %v, want within [%v, %v]", ok, deadline, earliestDeadline, latestDeadline)
 					}
 					// Return a serializable response without contacting the provider.
-					return tscommit.Message{}, nil
+					return tsaiclient.JSONResult{}, nil
 				}))
 				// Build an authenticated request through the configured lifecycle handler.
 				r := httptest.NewRequest(http.MethodPost, "/commit/generate", strings.NewReader(`{"diff":"x"}`))
