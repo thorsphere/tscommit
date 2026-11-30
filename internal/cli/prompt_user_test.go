@@ -14,7 +14,7 @@ import (
 	"testing" // Import the testing package for table-driven tests.
 
 	"github.com/thorsphere/lpcli"                 // Import the lpcli package for interactive prompting.
-	"github.com/thorsphere/tscommit"              // Import the tscommit package for Message values.
+	"github.com/thorsphere/tsaiclient"            // Import the tsaiclient package for result fixtures.
 	"github.com/thorsphere/tscommit/internal/cli" // Import the cli package under test.
 	"github.com/thorsphere/tscommit/internal/git" // Import the internal git package for truncation suffix constants.
 	"github.com/thorsphere/tserr"                 // Import the tserr package for error reporting.
@@ -65,12 +65,10 @@ func TestPromptUserSelects(t *testing.T) {
 				return
 			}
 			// Call the function under test.
-			res := tscommit.Message{
-				Text:        "feat(x): xyz",
-				Confidence:  0.92,
-				Model:       "google/gemini-4-hydrogen",
-				TotalTokens: 320,
-				Cost:        0.0025,
+			res := tsaiclient.JSONResult{
+				Envelope: tsaiclient.Envelope{Findings: []string{"feat(x): xyz"}, Confidence: 0.92},
+				Model:    "google/gemini-4-hydrogen",
+				Usage:    tsaiclient.Usage{TotalTokens: 320, Cost: 0.0025},
 			}
 			// Invoke promptUser with AI metadata display enabled.
 			got, err := cli.PromptUser(context.Background(), p, cli.PromptParams{
@@ -146,7 +144,7 @@ func TestPromptUserWarns(t *testing.T) {
 			}
 			// Call the function under test.
 			_, err := cli.PromptUser(context.Background(), p, cli.PromptParams{
-				Message:   tscommit.Message{Text: tc.msg, Confidence: 0.85, Model: "m1"},
+				Message:   tsaiclient.JSONResult{Envelope: tsaiclient.Envelope{Findings: []string{tc.msg}, Confidence: 0.85}, Model: "m1"},
 				Effort:    "high",
 				DiffChars: 42,
 				ShowAI:    true,
@@ -237,7 +235,7 @@ func TestPromptUserErrors(t *testing.T) {
 			}
 			// Call the function under test.
 			got, err := cli.PromptUser(tc.ctx, p, cli.PromptParams{
-				Message:   tscommit.Message{Text: "feat(x): xyz", Confidence: 0.9},
+				Message:   tsaiclient.JSONResult{Envelope: tsaiclient.Envelope{Findings: []string{"feat(x): xyz"}, Confidence: 0.9}},
 				Effort:    "high",
 				DiffChars: 42,
 				ShowAI:    true,
@@ -295,13 +293,11 @@ func TestPromptUserConfidence(t *testing.T) {
 			}
 			// Call promptUser with a breaking message to verify layout order.
 			msg := "feat(api)!: drop v1"
-			// Build the candidate Message value for the call.
-			res := tscommit.Message{
-				Text:        msg,
-				Confidence:  tc.confidence,
-				Model:       "m1",
-				TotalTokens: 80,
-				Cost:        0.001,
+			// Build the structured result for the call.
+			res := tsaiclient.JSONResult{
+				Envelope: tsaiclient.Envelope{Findings: []string{msg}, Confidence: tc.confidence},
+				Model:    "m1",
+				Usage:    tsaiclient.Usage{TotalTokens: 80, Cost: 0.001},
 			}
 			// Execute promptUser under test.
 			if _, err := cli.PromptUser(context.Background(), p, cli.PromptParams{
@@ -402,19 +398,19 @@ func TestDiffInfo(t *testing.T) {
 func TestFormatSummary(t *testing.T) {
 	// Define the test cases.
 	cases := []struct {
-		name      string           // The scenario name.
-		diffChars int              // The diff character count.
-		truncated bool             // Whether the diff was truncated.
-		effort    string           // The configured reasoning effort.
-		res       tscommit.Message // The generation result metadata.
-		want      string           // The expected summary line.
+		name      string                // The scenario name.
+		diffChars int                   // The diff character count.
+		truncated bool                  // Whether the diff was truncated.
+		effort    string                // The configured reasoning effort.
+		res       tsaiclient.JSONResult // The generation result metadata.
+		want      string                // The expected summary line.
 	}{
 		{
 			name:      "full metadata without truncation",
 			diffChars: 1420,
 			truncated: false,
 			effort:    "high",
-			res:       tscommit.Message{Model: "google/gemini-4-hydrogen", TotalTokens: 320, Cost: 0.0025},
+			res:       tsaiclient.JSONResult{Model: "google/gemini-4-hydrogen", Usage: tsaiclient.Usage{TotalTokens: 320, Cost: 0.0025}},
 			want:      "Diff: 1420 chars | Model: google/gemini-4-hydrogen (high) | Tokens: 320 | Cost: $0.0025",
 		},
 		{
@@ -422,7 +418,7 @@ func TestFormatSummary(t *testing.T) {
 			diffChars: 100000,
 			truncated: true,
 			effort:    "low",
-			res:       tscommit.Message{Model: "openai/gpt-5", TotalTokens: 1500, Cost: 0.015},
+			res:       tsaiclient.JSONResult{Model: "openai/gpt-5", Usage: tsaiclient.Usage{TotalTokens: 1500, Cost: 0.015}},
 			want:      "Diff: 100000 (Truncated) chars | Model: openai/gpt-5 (low) | Tokens: 1500 | Cost: $0.015",
 		},
 		{
@@ -430,7 +426,7 @@ func TestFormatSummary(t *testing.T) {
 			diffChars: 42,
 			truncated: false,
 			effort:    "",
-			res:       tscommit.Message{},
+			res:       tsaiclient.JSONResult{},
 			want:      "Diff: 42 chars | Model: n/a (n/a) | Tokens: 0 | Cost: $0",
 		},
 		{
@@ -438,7 +434,7 @@ func TestFormatSummary(t *testing.T) {
 			diffChars: 80,
 			truncated: false,
 			effort:    "",
-			res:       tscommit.Message{Model: "m1", TotalTokens: 12, Cost: 0.000042},
+			res:       tsaiclient.JSONResult{Model: "m1", Usage: tsaiclient.Usage{TotalTokens: 12, Cost: 0.000042}},
 			want:      "Diff: 80 chars | Model: m1 (n/a) | Tokens: 12 | Cost: $0.000042",
 		},
 		{
@@ -446,7 +442,7 @@ func TestFormatSummary(t *testing.T) {
 			diffChars: 80,
 			truncated: false,
 			effort:    "medium",
-			res:       tscommit.Message{Model: "m1", TotalTokens: 12, Cost: 0.000042},
+			res:       tsaiclient.JSONResult{Model: "m1", Usage: tsaiclient.Usage{TotalTokens: 12, Cost: 0.000042}},
 			want:      "Diff: 80 chars | Model: m1 (medium) | Tokens: 12 | Cost: $0.000042",
 		},
 	}
