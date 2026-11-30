@@ -115,9 +115,10 @@ func TestCommitServerRoutes(t *testing.T) {
 	)
 	// Define the provider response expected from successful generation.
 	msg := tsaiclient.JSONResult{
-		Envelope: tsaiclient.Envelope{Findings: []string{"feat(srv): add endpoint"}, Confidence: 0.9},
-		Model:    "test-model",
-		Usage:    tsaiclient.Usage{PromptTokens: 240, CompletionTokens: 80, ReasoningTokens: 60, TotalTokens: 320, Cost: 0.0025},
+		Envelope:        tsaiclient.Envelope{Findings: []string{"feat(srv): add endpoint"}, Confidence: 0.9},
+		Model:           "test-model",
+		ReasoningEffort: "low",
+		Usage:           tsaiclient.Usage{PromptTokens: 240, CompletionTokens: 80, ReasoningTokens: 60, TotalTokens: 320, Cost: 0.0025},
 	}
 	// Construct a request that fills the body limit exactly.
 	limitDiff := strings.Repeat("x", (128<<10)-len(`{"diff":""}`))
@@ -158,7 +159,7 @@ func TestCommitServerRoutes(t *testing.T) {
 		{name: "padding over limit", method: http.MethodPost, path: generate, auth: []string{bearer}, body: `{"diff":"` + limitDiff + `"} `, wantStatus: 413},
 		{name: "generation failure is sanitized", method: http.MethodPost, path: generate, auth: []string{bearer}, body: validBody, wantStatus: 500, wantBody: internal, checkBody: true, wantDiff: diff, genErr: errors.New("private provider diagnostic")},
 		{name: "encoding failure is sanitized", method: http.MethodPost, path: generate, auth: []string{bearer}, body: validBody, wantStatus: 500, wantBody: internal, checkBody: true, wantDiff: diff, genMessage: tsaiclient.JSONResult{Envelope: tsaiclient.Envelope{Confidence: math.NaN()}}},
-		{name: "successful generation", method: http.MethodPost, path: generate, auth: []string{"bearer swordfish"}, body: validBody + " \n", wantStatus: 200, wantBody: `{"Envelope":{"findings":["feat(srv): add endpoint"],"confidence":0.9},"Model":"test-model","Truncated":false,"Usage":{"PromptTokens":240,"CompletionTokens":80,"ReasoningTokens":60,"TotalTokens":320,"Cost":0.0025}}`, checkBody: true, wantDiff: diff, genMessage: msg},
+		{name: "successful generation", method: http.MethodPost, path: generate, auth: []string{"bearer swordfish"}, body: validBody + " \n", wantStatus: 200, wantBody: `{"Envelope":{"findings":["feat(srv): add endpoint"],"confidence":0.9},"Model":"test-model","ReasoningEffort":"low","Truncated":false,"Usage":{"PromptTokens":240,"CompletionTokens":80,"ReasoningTokens":60,"TotalTokens":320,"Cost":0.0025}}`, checkBody: true, wantDiff: diff, genMessage: msg},
 	}
 	// Exercise each case through the registered routes.
 	for _, tc := range cases {
