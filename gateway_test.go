@@ -10,6 +10,7 @@ import (
 	"errors"  // Import the errors package for error handling.
 	"fmt"     // Import the fmt package for formatting quoted values in failures.
 	"math"    // Import the math package for NaN and infinity test values.
+	"slices"  // Import the slices package for comparing findings.
 	"strings" // Import the strings package for string handling.
 	"testing" // Import the testing package for unit tests.
 
@@ -18,6 +19,21 @@ import (
 	"github.com/thorsphere/tserr"      // Import the tserr package for error reporting.
 )
 
+// equalResult reports whether two results have identical fields, including nil findings.
+func equalResult(got, want tsaiclient.JSONResult) bool {
+	// Compare the comparable fields and then the findings slice.
+	return got.Model == want.Model && got.Truncated == want.Truncated && got.Usage == want.Usage &&
+		got.Envelope.Confidence == want.Envelope.Confidence &&
+		(got.Envelope.Findings == nil) == (want.Envelope.Findings == nil) &&
+		slices.Equal(got.Envelope.Findings, want.Envelope.Findings)
+}
+
+// expectedResult returns a fixture for a successful generation with one finding.
+func expectedResult(text string, confidence float64, model string, usage tsaiclient.Usage) tsaiclient.JSONResult {
+	// Construct the expected result with the supplied finding and usage.
+	return tsaiclient.JSONResult{Envelope: tsaiclient.Envelope{Findings: []string{text}, Confidence: confidence}, Model: model, Usage: usage}
+}
+
 // TestGenMessage tests genMessage: first-attempt acceptance, wrapper
 // cleaning, retry with validation feedback, retry with truncation feedback,
 // exhaustion, non-retryable empty content, envelope contract failures, and
@@ -25,29 +41,29 @@ import (
 func TestGenMessage(t *testing.T) {
 	// Define the test cases.
 	cases := []struct {
-		name        string           // The scenario name.
-		script      []chatTurn       // The scripted provider turns.
-		want        tscommit.Message // The expected message with completion metadata.
-		wantErr     bool             // Whether an error is expected.
-		wantErrText string           // Text the error must contain.
-		wantCalls   int              // The expected number of provider calls.
+		name        string                // The scenario name.
+		script      []chatTurn            // The scripted provider turns.
+		want        tsaiclient.JSONResult // The expected structured result.
+		wantErr     bool                  // Whether an error is expected.
+		wantErrText string                // Text the error must contain.
+		wantCalls   int                   // The expected number of provider calls.
 	}{
 		{
 			name:      "valid on first attempt",
 			script:    []chatTurn{okTurn("feat(login): add login", 0.92)},
-			want:      tscommit.Message{Text: "feat(login): add login", Confidence: 0.92},
+			want:      expectedResult("feat(login): add login", 0.92, "", tsaiclient.Usage{}),
 			wantCalls: 1,
 		},
 		{
 			name:      "wrapper formatting cleaned",
 			script:    []chatTurn{okTurn("\"feat(login): add login\"", 0.85)},
-			want:      tscommit.Message{Text: "feat(login): add login", Confidence: 0.85},
+			want:      expectedResult("feat(login): add login", 0.85, "", tsaiclient.Usage{}),
 			wantCalls: 1,
 		},
 		{
 			name:      "unreported metadata stays zero",
 			script:    []chatTurn{okTurnMeta("feat(login): add login", 0.75, "", 0, 0)},
-			want:      tscommit.Message{Text: "feat(login): add login", Confidence: 0.75},
+			want:      expectedResult("feat(login): add login", 0.75, "", tsaiclient.Usage{}),
 			wantCalls: 1,
 		},
 		{
@@ -57,25 +73,20 @@ func TestGenMessage(t *testing.T) {
 				Model:    "google/gemini-4-hydrogen",
 				Usage:    tsaiclient.Usage{PromptTokens: 3, CompletionTokens: 5, ReasoningTokens: 2, TotalTokens: 120, Cost: 0.125},
 			}}},
-			want: tscommit.Message{
-				Text:        "feat(login): add login",
-				Confidence:  0.9,
-				Model:       "google/gemini-4-hydrogen",
-				TotalTokens: 120,
-				Cost:        0.125,
-			},
+			want: expectedResult("feat(login): add login", 0.9, "google/gemini-4-hydrogen",
+				tsaiclient.Usage{PromptTokens: 3, CompletionTokens: 5, ReasoningTokens: 2, TotalTokens: 120, Cost: 0.125}),
 			wantCalls: 1,
 		},
 		{
 			name:      "zero confidence boundary accepted",
 			script:    []chatTurn{okTurn("feat(login): add login", 0)},
-			want:      tscommit.Message{Text: "feat(login): add login", Confidence: 0},
+			want:      expectedResult("feat(login): add login", 0, "", tsaiclient.Usage{}),
 			wantCalls: 1,
 		},
 		{
 			name:      "max confidence boundary accepted",
 			script:    []chatTurn{okTurn("feat(login): add login", 1.0)},
-			want:      tscommit.Message{Text: "feat(login): add login", Confidence: 1.0},
+			want:      expectedResult("feat(login): add login", 1.0, "", tsaiclient.Usage{}),
 			wantCalls: 1,
 		},
 		{
@@ -84,22 +95,25 @@ func TestGenMessage(t *testing.T) {
 				okTurn("wip(login): x", 0.4),
 				okTurn("feat(login): add login", 0.95),
 			},
-			want:      tscommit.Message{Text: "feat(login): add login", Confidence: 0.95},
+			want:      expectedResult("feat(login): add login", 0.95, "", tsaiclient.Usage{}),
 			wantCalls: 2,
 		},
 		{
 			name: "retry accumulates metadata across validation failure",
 			script: []chatTurn{
-				okTurnMeta("wip(login): x", 0.4, "google/gemini-4-hydrogen", 120, 0.125),
-				okTurnMeta("feat(login): add login", 0.95, "google/gemini-4-hydrogen-001", 150, 0.25),
+				{res: tsaiclient.JSONResult{
+					Envelope: tsaiclient.Envelope{Findings: []string{"wip(login): x"}, Confidence: 0.4},
+					Model:    "google/gemini-4-hydrogen",
+					Usage:    tsaiclient.Usage{PromptTokens: 100, CompletionTokens: 20, ReasoningTokens: 12, TotalTokens: 120, Cost: 0.125},
+				}},
+				{res: tsaiclient.JSONResult{
+					Envelope: tsaiclient.Envelope{Findings: []string{"feat(login): add login"}, Confidence: 0.95},
+					Model:    "google/gemini-4-hydrogen-001",
+					Usage:    tsaiclient.Usage{PromptTokens: 110, CompletionTokens: 40, ReasoningTokens: 18, TotalTokens: 150, Cost: 0.25},
+				}},
 			},
-			want: tscommit.Message{
-				Text:        "feat(login): add login",
-				Confidence:  0.95,
-				Model:       "google/gemini-4-hydrogen-001",
-				TotalTokens: 270,
-				Cost:        0.375,
-			},
+			want: expectedResult("feat(login): add login", 0.95, "google/gemini-4-hydrogen-001",
+				tsaiclient.Usage{PromptTokens: 210, CompletionTokens: 60, ReasoningTokens: 30, TotalTokens: 270, Cost: 0.375}),
 			wantCalls: 2,
 		},
 		{
@@ -111,7 +125,7 @@ func TestGenMessage(t *testing.T) {
 				}},
 				okTurn("feat(login): add login", 0.9),
 			},
-			want:      tscommit.Message{Text: "feat(login): add login", Confidence: 0.9},
+			want:      expectedResult("feat(login): add login", 0.9, "", tsaiclient.Usage{}),
 			wantCalls: 2,
 		},
 		{
@@ -125,13 +139,7 @@ func TestGenMessage(t *testing.T) {
 				}},
 				okTurnMeta("feat(login): add login", 0.9, "m1", 200, 0.25),
 			},
-			want: tscommit.Message{
-				Text:        "feat(login): add login",
-				Confidence:  0.9,
-				Model:       "m1",
-				TotalTokens: 300,
-				Cost:        0.375,
-			},
+			want:      expectedResult("feat(login): add login", 0.9, "m1", tsaiclient.Usage{TotalTokens: 300, Cost: 0.375}),
 			wantCalls: 2,
 		},
 		{
@@ -140,13 +148,7 @@ func TestGenMessage(t *testing.T) {
 				okTurnMeta("wip(login): x", 0.4, "m1", 10, 0.125),
 				okTurnMeta("feat(login): add login", 0.95, "", 20, 0.25),
 			},
-			want: tscommit.Message{
-				Text:        "feat(login): add login",
-				Confidence:  0.95,
-				Model:       "m1",
-				TotalTokens: 30,
-				Cost:        0.375,
-			},
+			want:      expectedResult("feat(login): add login", 0.95, "m1", tsaiclient.Usage{TotalTokens: 30, Cost: 0.375}),
 			wantCalls: 2,
 		},
 		{
@@ -245,12 +247,8 @@ func TestGenMessage(t *testing.T) {
 			if (err != nil) != tc.wantErr {
 				t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "genMessage error", Actual: fmt.Sprintf("%v", err != nil), Want: fmt.Sprintf("%v", tc.wantErr)}))
 			}
-			// Verify the zero-value Message contract on error.
-			if tc.wantErr && got != (tscommit.Message{}) {
-				t.Errorf("genMessage message on error = %+v, want zero Message{}", got)
-			}
-			// If the message differs from the expectation, fail the test.
-			if got != tc.want {
+			// Compare the result, including the zero value expected on failure.
+			if !equalResult(got, tc.want) {
 				t.Errorf("genMessage = %+v, want %+v", got, tc.want)
 			}
 			// If the provider call count is wrong, fail the test.
