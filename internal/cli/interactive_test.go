@@ -16,7 +16,7 @@ import (
 	"testing" // Import the testing package for unit tests.
 
 	"github.com/thorsphere/lpcli"                 // Import the lpcli package for command-line interface testing.
-	"github.com/thorsphere/tscommit"              // Import the tscommit package for message and generator types.
+	"github.com/thorsphere/tsaiclient"            // Import the tsaiclient package for the result type.
 	"github.com/thorsphere/tscommit/internal/cli" // Import the cli package under test.
 	"github.com/thorsphere/tserr"                 // Import the tserr package for error reporting.
 )
@@ -145,20 +145,18 @@ func useStdio(t *testing.T, input string) func() string {
 
 // genTurn is one scripted generation outcome: a canned message and error.
 type genTurn struct {
-	msg tscommit.Message // The canned message for this call.
-	err error            // The canned error for this call.
+	msg tsaiclient.JSONResult // The canned result for this call.
+	err error                 // The canned error for this call.
 }
 
 // okGen returns a scripted genTurn carrying text, confidence, and sample
 // completion metadata.
 func okGen(text string, confidence float64) genTurn {
 	// Wrap the text, confidence, and completion metadata in a canned message.
-	return genTurn{msg: tscommit.Message{
-		Text:        text,
-		Confidence:  confidence,
-		Model:       "google/gemini-4-hydrogen",
-		TotalTokens: 320,
-		Cost:        0.0025,
+	return genTurn{msg: tsaiclient.JSONResult{
+		Envelope: tsaiclient.Envelope{Findings: []string{text}, Confidence: confidence},
+		Model:    "google/gemini-4-hydrogen",
+		Usage:    tsaiclient.Usage{TotalTokens: 320, Cost: 0.0025},
 	}}
 }
 
@@ -171,7 +169,7 @@ type fakeGenerate struct {
 }
 
 // run records the diff and replays the next scripted turn.
-func (f *fakeGenerate) run(_ context.Context, _ *tscommit.Generator, diff string) (tscommit.Message, error) {
+func (f *fakeGenerate) run(_ *cli.ServiceClient, _ context.Context, diff string) (tsaiclient.JSONResult, error) {
 	// Record the diff so the generation input can be asserted.
 	f.diffs = append(f.diffs, diff)
 	// Count the invocation.
@@ -180,7 +178,7 @@ func (f *fakeGenerate) run(_ context.Context, _ *tscommit.Generator, diff string
 	// assertion reports the over-invocation.
 	if f.calls > len(f.script) {
 		// Return an error for the unexpected extra call.
-		return tscommit.Message{}, errors.New("fakeGenerate: script exhausted")
+		return tsaiclient.JSONResult{}, errors.New("fakeGenerate: script exhausted")
 	}
 	// Replay the next scripted turn.
 	turn := f.script[f.calls-1]
@@ -218,7 +216,7 @@ func wantGitCalls(t *testing.T, f *fakeGit, wantDiff int, wantCommits []string) 
 // capture file, so no external binary, network call, or terminal is
 // required. It must not use t.Parallel.
 func TestRunContext(t *testing.T) {
-	// The API key installed for scenarios that must build a client.
+	// The bearer token installed for scenarios that must build a client.
 	const testKey = "test-key-42"
 	// The canned staged diff served to the workflow.
 	const diff = "diff --git a/login.go b/login.go\n"
@@ -235,7 +233,7 @@ func TestRunContext(t *testing.T) {
 	// Test cases.
 	cases := []struct {
 		name         string    // The scenario name.
-		key          string    // The OPENROUTER_API_KEY value installed for the run.
+		key          string    // The TSCOMMIT_API_TOKEN value installed for the run.
 		input        string    // The canned prompter input (keystrokes, newline-terminated).
 		diffOut      string    // The canned staged diff served by the git diff seam.
 		diffErr      error     // The canned staged diff failure.
@@ -264,7 +262,7 @@ func TestRunContext(t *testing.T) {
 			wantCommits: []string{firstMsg},
 			wantCalls:   1,
 			wantConfCnt: 1,
-			wantOutText: "Diff: 33 chars | Model: google/gemini-4-hydrogen (low) | Tokens: 320 | Cost: $0.0025",
+			wantOutText: "Diff: 33 chars | Model: google/gemini-4-hydrogen (n/a) | Tokens: 320 | Cost: $0.0025",
 			input:       "y\n",
 		},
 		{
@@ -278,7 +276,7 @@ func TestRunContext(t *testing.T) {
 			wantCommits: []string{firstMsg},
 			wantCalls:   1,
 			wantConfCnt: 1,
-			wantOutText: "Diff: 100000 (Truncated) chars | Model: google/gemini-4-hydrogen (low) | Tokens: 320 | Cost: $0.0025",
+			wantOutText: "Diff: 100000 (Truncated) chars | Model: google/gemini-4-hydrogen (n/a) | Tokens: 320 | Cost: $0.0025",
 		},
 		{
 			name:        "enter accepts the default choice",
@@ -425,10 +423,10 @@ func TestRunContext(t *testing.T) {
 			wantConfCnt: 0,
 		},
 		{
-			name:        "missing API key fails before any work",
+			name:        "missing service token fails before any work",
 			key:         "",
 			wantErr:     true,
-			wantErrText: "new client",
+			wantErrText: "TSCOMMIT_API_TOKEN",
 			wantDiff:    0, // Git must not be invoked at all.
 			wantCalls:   0,
 			wantConfCnt: 0,
@@ -474,8 +472,12 @@ func TestRunContext(t *testing.T) {
 	// Run the test cases.
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Install the scenario API key; t.Setenv restores it after the subtest.
-			t.Setenv("OPENROUTER_API_KEY", tc.key)
+			// Set the HTTPS service origin for this run.
+			t.Setenv("TSCOMMIT_SERVICE_URL", "https://service.example")
+			// Install the scenario's bearer token.
+			t.Setenv("TSCOMMIT_API_TOKEN", tc.key)
+			// Ensure no local provider key is needed.
+			t.Setenv("OPENROUTER_API_KEY", "")
 			// Create the fake git with the scenario's diff and failures.
 			git := &fakeGit{diffOut: tc.diffOut, diffErr: tc.diffErr, commitErr: tc.commitErr}
 			// Swap the git diff seam for the duration of the test.
@@ -604,7 +606,7 @@ func TestRun(t *testing.T) {
 	// Test cases.
 	cases := []struct {
 		name        string    // The scenario name.
-		key         string    // The OPENROUTER_API_KEY value installed for the run.
+		key         string    // The TSCOMMIT_API_TOKEN value installed for the run.
 		input       string    // The canned prompter input (keystrokes, newline-terminated).
 		diffOut     string    // The canned staged diff served by the git diff seam.
 		script      []genTurn // The scripted generation turns.
@@ -623,10 +625,10 @@ func TestRun(t *testing.T) {
 			wantCommits: []string{msg},
 		},
 		{
-			name:        "missing API key fails before any work",
+			name:        "missing service token fails before any work",
 			key:         "",
 			wantErr:     true,
-			wantErrText: "new client",
+			wantErrText: "TSCOMMIT_API_TOKEN",
 			wantDiff:    0, // Git must not be invoked at all.
 		},
 		{
@@ -643,8 +645,12 @@ func TestRun(t *testing.T) {
 	// Run the test cases.
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Install the scenario API key; t.Setenv restores it after the subtest.
-			t.Setenv("OPENROUTER_API_KEY", tc.key)
+			// Set the HTTPS service origin for this run.
+			t.Setenv("TSCOMMIT_SERVICE_URL", "https://service.example")
+			// Install the scenario's bearer token.
+			t.Setenv("TSCOMMIT_API_TOKEN", tc.key)
+			// Ensure no local provider key is needed.
+			t.Setenv("OPENROUTER_API_KEY", "")
 			// Create the fake git with the scenario's diff.
 			git := &fakeGit{diffOut: tc.diffOut}
 			// Swap the git diff seam for the duration of the test.
