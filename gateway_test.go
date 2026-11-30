@@ -22,7 +22,7 @@ import (
 // equalResult reports whether two results have identical fields, including nil findings.
 func equalResult(got, want tsaiclient.JSONResult) bool {
 	// Compare the comparable fields and then the findings slice.
-	return got.Model == want.Model && got.Truncated == want.Truncated && got.Usage == want.Usage &&
+	return got.Model == want.Model && got.ReasoningEffort == want.ReasoningEffort && got.Truncated == want.Truncated && got.Usage == want.Usage &&
 		got.Envelope.Confidence == want.Envelope.Confidence &&
 		(got.Envelope.Findings == nil) == (want.Envelope.Findings == nil) &&
 		slices.Equal(got.Envelope.Findings, want.Envelope.Findings)
@@ -69,12 +69,17 @@ func TestGenMessage(t *testing.T) {
 		{
 			name: "first-attempt metadata propagated",
 			script: []chatTurn{{res: tsaiclient.JSONResult{
-				Envelope: tsaiclient.Envelope{Findings: []string{"feat(login): add login"}, Confidence: 0.9},
-				Model:    "google/gemini-4-hydrogen",
-				Usage:    tsaiclient.Usage{PromptTokens: 3, CompletionTokens: 5, ReasoningTokens: 2, TotalTokens: 120, Cost: 0.125},
+				Envelope:        tsaiclient.Envelope{Findings: []string{"feat(login): add login"}, Confidence: 0.9},
+				Model:           "google/gemini-4-hydrogen",
+				ReasoningEffort: "low",
+				Usage:           tsaiclient.Usage{PromptTokens: 3, CompletionTokens: 5, ReasoningTokens: 2, TotalTokens: 120, Cost: 0.125},
 			}}},
-			want: expectedResult("feat(login): add login", 0.9, "google/gemini-4-hydrogen",
-				tsaiclient.Usage{PromptTokens: 3, CompletionTokens: 5, ReasoningTokens: 2, TotalTokens: 120, Cost: 0.125}),
+			want: tsaiclient.JSONResult{
+				Envelope:        tsaiclient.Envelope{Findings: []string{"feat(login): add login"}, Confidence: 0.9},
+				Model:           "google/gemini-4-hydrogen",
+				ReasoningEffort: "low",
+				Usage:           tsaiclient.Usage{PromptTokens: 3, CompletionTokens: 5, ReasoningTokens: 2, TotalTokens: 120, Cost: 0.125},
+			},
 			wantCalls: 1,
 		},
 		{
