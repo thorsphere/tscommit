@@ -17,8 +17,8 @@ Package `tscommit` generates conventional git commit messages from diffs
 via a configured AI provider. It is a component-agnostic library: the AI
 provider API key is read from the environment, and no state is persisted
 locally. The non-interactive generation core (`Generator`) is reusable by
-any service or workflow, while an optional interactive CLI layer
-(`Run`/`RunContext`) drives user review and creates the commit.
+any service or workflow. The interactive CLI calls the tscommit service,
+drives user review, and creates the commit locally.
 
 ---
 
@@ -37,38 +37,35 @@ any service or workflow, while an optional interactive CLI layer
 - **Structured AI envelopes & calibrated confidence**: decodes structured
   JSON responses (`findings` and `confidence`) via
   `tsaiclient.Client.CompleteJSON`, scores confidence against a four-tier
-  diff-clarity rubric (`0%`–`100%`) returned in `Message.Confidence` and
+  diff-clarity rubric (`0%`–`100%`) returned in `Envelope.Confidence` and
   displayed in the interactive review prompt (omitted once edited), and
   strips any stray markdown fences or wrapper quotes from the message.
-- **Completion metadata for metering**: `Message` also reports the serving
-  `Model`, the `TotalTokens` billed across all generation attempts, and the
-  `Cost` in USD when the provider reports it, ready for logging and metering.
+- **Completion metadata for metering**: `tsaiclient.JSONResult` reports the
+  serving `Model` and `Usage` across all generation attempts, including
+  provider-reported token counts and cost in USD.
 - **Interactive review loop**: accept, edit in `$EDITOR`, regenerate, or
   cancel before anything is committed. User-edited messages are
   authoritative and never re-validated.
 - **Breaking-change awareness**: prominent warning when the message
   carries a Conventional Commits breaking-change marker.
-- **Large-diff handling**: the CLI truncates staged diffs at 30,000
-  characters (runes) with an explicit truncation marker, keeping prompts
-  within the model's context window. Non-interactive callers bound diff
-  size themselves (e.g. an HTTP request-body limit) before calling
-  `Generate`.
-- **Prompt-cache friendly**: one sticky session ID per run so retries and
-  regenerations reuse the provider endpoint and prompt cache.
+- **Large-diff handling**: the CLI caps staged diffs at 100,000 runes and
+  truncates further if needed to fit the service's 128 KiB JSON request
+  limit. Truncated diffs carry an explicit marker. Non-interactive callers
+  bound diff size themselves before calling `Generate`.
+- **Prompt-cache friendly**: a sticky session ID per generator helps
+  requests reuse the provider endpoint and prompt cache.
 - **Graceful cancellation**: Ctrl-C or SIGTERM aborts cleanly at any step.
-- **Library-friendly**: the interactive workflow is available
-  programmatically via `tscommit.Run` and `tscommit.RunContext`, and the
-  non-interactive generation core via `tscommit.Generator`.
+- **Library-friendly**: use `tscommit.Generator` for non-interactive
+  generation.
 
 ---
 
 ## How It Works
 
-1. Read the staged diff (the CLI truncates it to 30,000 characters if
-   needed).
-2. Send the diff to the configured AI provider with a strict Conventional
-   Commits JSON envelope prompt; decode the structured response, validate
-   the commit message, and retry format/truncation violations with feedback.
+1. Read the staged diff and truncate it if needed.
+2. Send the diff to `POST /commit/generate` with the service bearer token.
+  The service calls the AI provider, validates the generated message, and
+  returns the message and completion metadata.
 3. In the interactive workflow, present the message and model confidence
    and ask the user to **commit**, **edit**, **regenerate**, or **cancel**.
 4. On commit, create the git commit with the reviewed message.
@@ -77,7 +74,8 @@ any service or workflow, while an optional interactive CLI layer
 
 ## Getting Started
 
-Requires Go 1.27 or later, git, and an [OpenRouter](https://openrouter.ai) API key.
+Requires Go 1.27 or later, git, and the URL and bearer token for a running
+tscommit service. The CLI does not require an OpenRouter API key.
 
 There is no prebuilt binary; the CLI lives in `cmd/cli` and is built
 from source.
@@ -96,10 +94,12 @@ Or run it directly without building:
 go run ./cmd/cli
 ```
 
-Provide your API key via the environment (twelve-factor style):
+Set the deployed service URL and its application bearer token via the
+environment before running the CLI:
 
 ```sh
-export OPENROUTER_API_KEY=sk-or-...
+export TSCOMMIT_SERVICE_URL=https://your-service.run.app
+export TSCOMMIT_API_TOKEN=your-service-token
 ```
 
 Stage your changes in the repository you want to commit in, then run the
@@ -114,12 +114,12 @@ You will be shown the generation summary, the generated message, and asked
 what to do:
 
 ```sh
-Diff: 1420 chars | Model: google/gemini-3-flash-preview (low) | Tokens: 412 | Cost: $0.00031
+Diff: 1420 chars | Model: google/gemini-3-flash-preview (n/a) | Tokens: 412 | Cost: $0.00031
 
 feat(git): add staged-diff truncation
 
-Large diffs previously overflowed the prompt window. Truncate at 30k
-characters so hunks stay parseable.
+Large diffs can exceed the service request limit. Truncate before
+sending so the request fits.
 
 Confidence: 78%
 
@@ -152,12 +152,26 @@ files.
 
 | Variable | Required | Description |
 | :--- | :--- | :--- |
-| `OPENROUTER_API_KEY` | yes | OpenRouter API key used by the AI client. Read by the CLI at startup; missing key fails fast with a clear error. |
+| `TSCOMMIT_SERVICE_URL` | CLI | Base HTTPS URL of the deployed service (no path, query, or fragment). The CLI appends `/commit/generate`. |
+| `TSCOMMIT_API_TOKEN` | CLI | Application bearer token. Use the same value as `API_TOKEN` on the deployed service. |
+| `API_TOKEN` | Service | Application bearer token accepted by the service. |
+| `OPENROUTER_API_KEY` | Service and direct library users | OpenRouter credential. Keep it out of the CLI environment. |
 | `EDITOR` | no | Editor opened for the `edit` action (inherited from your shell/git setup). |
 
 Generation defaults are fixed for consistency: max 16,000 completion
-tokens, temperature 0.3, low reasoning effort, and a 2-minute request
-timeout.
+tokens, temperature 0.3, low reasoning effort, and a 2-minute provider
+request timeout. The API does not report reasoning effort, so the CLI
+shows `n/a` for that field.
+
+### Generation response
+
+On success, `POST /commit/generate` returns `tsaiclient.JSONResult` as
+JSON, the same type returned by `Generator.Generate`. `Envelope.findings` contains
+exactly one validated commit message, and `Envelope.confidence` describes
+that finding. `Usage` sums provider-reported prompt, completion, reasoning,
+and total tokens, plus cost in USD, across all attempts for that request,
+including attempts rejected for invalid format or truncation. Failed requests
+use the HTTP error response, not a result with usage.
 
 ### Cloud Run staging access
 
@@ -167,21 +181,16 @@ an explicit `public` or `private` value. Public deployments disable the Cloud Ru
 Invoker IAM check and fail if `/commit/healthz` does not return HTTP 200
 without credentials. Ingress must allow requests from the GitHub runner.
 `POST /commit/generate` still requires the application's `API_TOKEN`.
+The CLI sends only this application token, not a Cloud Run IAM identity
+token, so it requires an endpoint reachable without a separate IAM check.
 
 ---
 
 ## API reference
 
-The root package exposes both the interactive workflow and the
-non-interactive generation core as a library:
+The root package exposes the non-interactive generation core as a library:
 
 ```go
-// Run executes the tscommit workflow with a background context.
-func Run() error
-
-// RunContext executes the tscommit workflow with the provided context.
-func RunContext(ctx context.Context) error
-
 // Config carries the AI provider settings for commit message generation:
 // the model identifier and the reasoning effort level. The zero value is
 // not usable; construct instances with NewConfig.
@@ -214,38 +223,9 @@ func (cfg *Config) ReasoningEffort() string
 // non-nil; pass at least NewConfig().
 func NewGenerator(cfg *Config) (*Generator, error)
 
-// Message holds a generated Conventional Commits message, its model
-// confidence score, and completion metadata (Model, TotalTokens, Cost).
-type Message struct {
-    Text        string  `json:"text"`         // The generated commit message.
-    Confidence  float64 `json:"confidence"`   // The model confidence score in [0, 1].
-    Model       string  `json:"model"`        // The serving model identifier; empty if unreported.
-    TotalTokens int     `json:"total_tokens"` // The total tokens billed across attempts.
-    Cost        float64 `json:"cost"`         // The completion cost in USD across attempts.
-}
-
-// Generate returns a validated Conventional Commits Message for diff; the
-// Message carries the commit text, the model confidence score, the serving
-// model, the total billed tokens, and the completion cost.
-func (g *Generator) Generate(ctx context.Context, diff string) (Message, error)
-```
-
-Typical embedding of the interactive workflow:
-
-```go
-package main
-
-import (
-    "context"
-
-    "github.com/thorsphere/tscommit"
-)
-
-func main() {
-    if err := tscommit.RunContext(context.Background()); err != nil {
-        panic(err)
-    }
-}
+// Generate returns one validated Conventional Commits message in the
+// result's envelope, with usage summed across all generation attempts.
+func (g *Generator) Generate(ctx context.Context, diff string) (tsaiclient.JSONResult, error)
 ```
 
 Typical non-interactive use of the generation core (e.g. from a service
@@ -266,11 +246,11 @@ func main() {
     if err != nil {
         panic(err)
     }
-    msg, err := gen.Generate(context.Background(), diff)
+    result, err := gen.Generate(context.Background(), diff)
     if err != nil {
         panic(err)
     }
-    fmt.Println(msg.Text)
+    fmt.Println(result.Envelope.Findings[0])
 }
 ```
 
@@ -280,7 +260,7 @@ See the [Go Package Documentation](https://pkg.go.dev/github.com/thorsphere/tsco
 
 ## Known Limitations
 
-- Diffs longer than 30,000 characters are truncated by the CLI (marked with a truncation marker); hunks beyond the limit are not described.
+- The CLI truncates diffs beyond 100,000 runes or the service's 128 KiB JSON request limit. Hunks beyond the truncation marker are not described.
 - Non-interactive callers must bound diff size before calling `Generate` (e.g. reject oversized request bodies with `400 Bad Request` in a service handler); `Generate` does not truncate.
 - Only staged changes are considered — unstaged or untracked work is invisible to the generator.
 - The CLI is interactive and expects a TTY for prompting and editing; it is not intended for unattended CI use.
