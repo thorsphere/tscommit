@@ -75,8 +75,8 @@ func genMessage(ctx context.Context, client *tsaiclient.Client, diff string, ses
 			// Keep the latest non-empty model identifier.
 			model = res.Model
 		}
-		// Extract the raw commit message and confidence from the envelope.
-		raw, _, err := extractEnvelope(res.Envelope)
+		// Validate the envelope and extract the raw commit message.
+		raw, err := extractEnvelope(res.Envelope)
 		// Return immediately when the envelope does not satisfy the contract.
 		if err != nil {
 			return tsaiclient.JSONResult{}, err
@@ -130,17 +130,16 @@ func genMessage(ctx context.Context, client *tsaiclient.Client, diff string, ses
 	return tsaiclient.JSONResult{}, tserr.Op(&tserr.OpArgs{Op: "generate message", Fn: "AI client", Err: lastErr})
 }
 
-// extractEnvelope returns the single finding and confidence score in env, or
-// an error if env carries zero or multiple findings or a confidence score
-// outside [0, 1].
-func extractEnvelope(env tsaiclient.Envelope) (string, float64, error) {
+// extractEnvelope returns the single finding in env, or an error if env does
+// not contain exactly one finding and a finite confidence score in [0, 1].
+func extractEnvelope(env tsaiclient.Envelope) (string, error) {
 	// Return an error when the model returned no findings.
 	if len(env.Findings) == 0 {
-		return "", 0, tserr.Empty("AI client commit message")
+		return "", tserr.Empty("AI client commit message")
 	}
 	// Return an error when the model returned more than one finding.
 	if len(env.Findings) != 1 {
-		return "", 0, tserr.EqualInt(&tserr.EqualIntArgs{
+		return "", tserr.EqualInt(&tserr.EqualIntArgs{
 			Var:    "AI client findings count",
 			Actual: int64(len(env.Findings)),
 			Want:   1,
@@ -148,7 +147,7 @@ func extractEnvelope(env tsaiclient.Envelope) (string, float64, error) {
 	}
 	// Reject NaN or infinite confidence scores.
 	if math.IsNaN(env.Confidence) || math.IsInf(env.Confidence, 0) {
-		return "", 0, tserr.InvalidFormat(&tserr.InvalidFormatArgs{
+		return "", tserr.InvalidFormat(&tserr.InvalidFormatArgs{
 			F:      "AI client confidence",
 			Value:  fmt.Sprintf("%v", env.Confidence),
 			Detail: "expected a number between 0 and 1",
@@ -156,7 +155,7 @@ func extractEnvelope(env tsaiclient.Envelope) (string, float64, error) {
 	}
 	// Reject confidence scores below the minimum bound.
 	if env.Confidence < minConfidence {
-		return "", 0, tserr.Higherf(&tserr.HigherfArgs{
+		return "", tserr.Higherf(&tserr.HigherfArgs{
 			Var:        "AI client confidence",
 			LowerBound: minConfidence,
 			Actual:     env.Confidence,
@@ -164,14 +163,14 @@ func extractEnvelope(env tsaiclient.Envelope) (string, float64, error) {
 	}
 	// Reject confidence scores above the maximum bound.
 	if env.Confidence > maxConfidence {
-		return "", 0, tserr.Lowerf(&tserr.LowerfArgs{
+		return "", tserr.Lowerf(&tserr.LowerfArgs{
 			Var:         "AI client confidence",
 			HigherBound: maxConfidence,
 			Actual:      env.Confidence,
 		})
 	}
-	// Return the single finding and validated confidence score.
-	return env.Findings[0], env.Confidence, nil
+	// Return the single finding after validating the envelope.
+	return env.Findings[0], nil
 }
 
 // cleanMessage removes markdown code fences, backticks, and
