@@ -22,7 +22,6 @@ import (
 // promptParams holds the candidate message and display settings for a commit prompt.
 type promptParams struct {
 	Message   tsaiclient.JSONResult // The candidate commit message and AI completion metadata.
-	Effort    string                // The configured reasoning effort level.
 	DiffChars int                   // The staged diff length in characters (runes).
 	Truncated bool                  // Whether the staged diff hit the character limit.
 	ShowAI    bool                  // Whether to display the AI summary header and confidence score.
@@ -233,7 +232,8 @@ func diffInfo(diff string) (diffChars int, truncated bool) {
 
 // formatSummary returns the single-line generation summary header for params:
 // the diff character count with an optional truncation indicator, the serving
-// model with reasoning effort in parentheses, billed tokens, and cost in USD.
+// model with configured reasoning effort in parentheses, billed tokens, and
+// cost in USD.
 func formatSummary(params promptParams) string {
 	// Include the truncation tag only when the staged diff was truncated.
 	truncTag := ""
@@ -249,16 +249,18 @@ func formatSummary(params promptParams) string {
 		// Indicate that no serving model was reported.
 		model = "n/a"
 	}
-	// Fall back to n/a when no reasoning effort was configured.
-	if params.Effort == "" {
-		// Indicate that no explicit reasoning effort was configured.
-		params.Effort = "n/a"
+	// Read the configured effort for this completion, not the effort the provider used.
+	effort := params.Message.ReasoningEffort
+	// Fall back to n/a when the response has no configured effort.
+	if effort == "" {
+		// Indicate that no configured effort is available.
+		effort = "n/a"
 	}
 	// Render the cost in USD without scientific notation.
 	cost := "$" + strconv.FormatFloat(params.Message.Usage.Cost, 'f', -1, 64)
 	// Assemble and return the compact summary header line with the reasoning
-	// effort in brackets after the model name.
-	return fmt.Sprintf("Diff: %d%s chars | Model: %s (%s) | Tokens: %d | Cost: %s", params.DiffChars, truncTag, model, params.Effort, params.Message.Usage.TotalTokens, cost)
+	// effort in parentheses after the model name.
+	return fmt.Sprintf("Diff: %d%s chars | Model: %s (%s) | Tokens: %d | Cost: %s", params.DiffChars, truncTag, model, effort, params.Message.Usage.TotalTokens, cost)
 }
 
 // promptUser returns the user's selected choice after displaying the candidate
