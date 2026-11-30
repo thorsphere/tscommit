@@ -6,14 +6,25 @@ package cli
 
 // Import packages
 import (
-	"context" // Import the context package for context handling.
+	"context"  // Import the context package for context handling.
+	"net/http" // Import the http package for the transport seam.
 
-	"github.com/thorsphere/lpcli"    // Import the lpcli package for interactive prompting.
-	"github.com/thorsphere/tscommit" // Import the tscommit package for the generation seam types.
+	"github.com/thorsphere/lpcli"      // Import the lpcli package for interactive prompting.
+	"github.com/thorsphere/tsaiclient" // Import the tsaiclient package for the generation result type.
 )
 
 // PromptParams exposes promptParams to the external test package.
 type PromptParams = promptParams
+
+// ServiceClient exposes the service client to the external test package.
+type ServiceClient = serviceClient
+
+// Service helpers exposed to the external test package.
+var (
+	NewServiceClient = newServiceClient          // Constructs a client from environment configuration.
+	FitServiceDiff   = fitServiceDiff            // Fits the diff to the encoded request body limit.
+	Generate         = (*serviceClient).generate // Sends a generation request through the transport seam.
+)
 
 // The choice values promptUser returns, bridged for the external test package.
 const (
@@ -99,11 +110,21 @@ func SetCommit(fn func(ctx context.Context, msg string) error) func() {
 // SetGenerateMessage swaps the generation seam for tests and returns a
 // restore function (pass it to t.Cleanup). Tests using it must not call
 // t.Parallel.
-func SetGenerateMessage(fn func(ctx context.Context, gen *tscommit.Generator, diff string) (tscommit.Message, error)) func() {
+func SetGenerateMessage(fn func(client *ServiceClient, ctx context.Context, diff string) (tsaiclient.JSONResult, error)) func() {
 	// Save the current generation seam.
 	prev := generateMessage
 	// Set the new generation seam.
 	generateMessage = fn
 	// Return a function to restore the previous generation seam.
 	return func() { generateMessage = prev }
+}
+
+// SetSendRequest swaps the HTTP execution seam and returns a restore function.
+func SetSendRequest(fn func(*http.Request) (*http.Response, error)) func() {
+	// Save the current execution seam.
+	prev := sendRequest
+	// Install the test seam.
+	sendRequest = fn
+	// Return a function to restore the previous seam.
+	return func() { sendRequest = prev }
 }
