@@ -14,18 +14,18 @@ import (
 	"unicode/utf8" // Import the utf8 package for counting characters (runes) in diffs.
 
 	"github.com/thorsphere/lpcli"                 // Import the lpcli package for interactive prompting.
-	"github.com/thorsphere/tscommit"              // Import the tscommit package for commit message generation.
+	"github.com/thorsphere/tsaiclient"            // Import the tsaiclient package for the structured result.
 	"github.com/thorsphere/tscommit/internal/git" // Import the internal git package for git operations.
 	"github.com/thorsphere/tserr"                 // Import the tserr package for error reporting.
 )
 
 // promptParams holds the candidate message and display settings for a commit prompt.
 type promptParams struct {
-	Message   tscommit.Message // The candidate commit message and AI completion metadata.
-	Effort    string           // The configured reasoning effort level.
-	DiffChars int              // The staged diff length in characters (runes).
-	Truncated bool             // Whether the staged diff hit the character limit.
-	ShowAI    bool             // Whether to display the AI summary header and confidence score.
+	Message   tsaiclient.JSONResult // The candidate commit message and AI completion metadata.
+	Effort    string                // The configured reasoning effort level.
+	DiffChars int                   // The staged diff length in characters (runes).
+	Truncated bool                  // Whether the staged diff hit the character limit.
+	ShowAI    bool                  // Whether to display the AI summary header and confidence score.
 }
 
 // The choices the user can select when prompting for commit action.
@@ -40,7 +40,7 @@ const (
 const breakingWarning = "⚠ BREAKING CHANGE detected. This commit triggers a major version bump.\n\n" // The warning printed when a breaking change is detected.
 
 // maxDiffChars is the maximum staged diff length in characters (runes)
-// sent to the AI provider by the interactive CLI workflow.
+// read by the interactive CLI workflow before applying the service byte limit.
 const maxDiffChars = 100000 // The staged diff size limit.
 
 // breakingFooterRe matches a "BREAKING CHANGE:" or "BREAKING-CHANGE:" footer
@@ -93,13 +93,10 @@ var stagedDiff = git.StagedDiff
 // git binary.
 var commit = git.Commit
 
-// generateMessage generates a commit message for diff with gen. It is the
+// generateMessage requests a commit message for diff from the service. It is the
 // generation seam, swapped via SetGenerateMessage in export_test.go so unit
 // tests script generation outcomes without a network call.
-var generateMessage = func(ctx context.Context, gen *tscommit.Generator, diff string) (tscommit.Message, error) {
-	// Delegate to the generator.
-	return gen.Generate(ctx, diff)
-}
+var generateMessage = (*serviceClient).generate
 
 // Run executes the interactive tscommit workflow with a background context.
 func Run() error {
@@ -108,16 +105,17 @@ func Run() error {
 }
 
 // RunContext executes the interactive tscommit workflow with ctx: builds a
-// Generator from environment configuration, reads the staged git diff bounded
-// to maxDiffChars characters, generates a commit message, prompts the user to
-// accept, edit, regenerate, or cancel, and creates the git commit upon
-// acceptance.
+// service client from environment configuration, reads and bounds the staged
+// git diff, requests a commit message, prompts the user to accept, edit,
+// regenerate, or cancel, and creates the git commit upon acceptance.
 func RunContext(ctx context.Context) error {
-	// Build the default configuration carrying the model and reasoning effort.
-	cfg := tscommit.NewConfig()
-	// Build the non-interactive generator; it validates the provider and API key.
-	gen, err := tscommit.NewGenerator(cfg)
-	// Return the error if the generator cannot be built.
+	// Reject a missing context before reading configuration or invoking git.
+	if ctx == nil {
+		return tserr.Empty("context")
+	}
+	// Build the service client and validate its endpoint and token.
+	client, err := newServiceClient()
+	// Return the error if the client cannot be built.
 	if err != nil {
 		return err
 	}
@@ -127,20 +125,25 @@ func RunContext(ctx context.Context) error {
 	diff, err := stagedDiff(ctx, maxDiffChars)
 	// Return the error if reading the staged diff fails.
 	if err != nil {
-		return err
+		return abortOr(ctx, err)
 	}
-	// Measure the diff length in characters and check whether StagedDiff truncated it.
+	// Fit the staged diff to the service's encoded request body limit.
+	diff, err = fitServiceDiff(diff)
+	// Return the error if sizing the request fails.
+	if err != nil {
+		return tserr.Op(&tserr.OpArgs{Op: "size diff", Fn: "commit service", Err: err})
+	}
+	// Measure the diff actually sent and check whether either limit truncated it.
 	diffChars, truncated := diffInfo(diff)
 	// Generate the initial commit message and completion metadata.
-	res, err := generateMessage(ctx, gen, diff)
+	res, err := generateMessage(client, ctx, diff)
 	// Return the error if message generation fails.
 	if err != nil {
-		return err
+		return abortOr(ctx, err)
 	}
 	// Set the initial candidate and enable the AI summary and confidence display.
 	params := promptParams{
 		Message:   res,
-		Effort:    cfg.ReasoningEffort(),
 		DiffChars: diffChars,
 		Truncated: truncated,
 		ShowAI:    true,
@@ -157,21 +160,21 @@ func RunContext(ctx context.Context) error {
 		switch choice {
 		case choiceAccept:
 			// Create the git commit with the current message.
-			return commit(ctx, params.Message.Text)
+			return commit(ctx, params.Message.Envelope.Findings[0])
 		case choiceEdit:
 			// Open the message in the user's editor.
-			edited, err := editInEditor(ctx, p, params.Message.Text)
+			edited, err := editInEditor(ctx, p, params.Message.Envelope.Findings[0])
 			// Return the error if editing fails.
 			if err != nil {
 				return abortOr(ctx, err)
 			}
 			// Adopt the user's edit as the active commit message; it is authoritative.
-			params.Message.Text = edited
+			params.Message.Envelope.Findings = []string{edited}
 			// Omit the AI generation summary and confidence score once the user has edited the message.
 			params.ShowAI = false
 		case choiceRegenerate:
-			// Generate a fresh message and completion metadata on the same generator.
-			res, err := generateMessage(ctx, gen, diff)
+			// Request a fresh message and metadata for the same diff.
+			res, err := generateMessage(client, ctx, diff)
 			// Return the error if message generation fails.
 			if err != nil {
 				return abortOr(ctx, err)
@@ -252,10 +255,10 @@ func formatSummary(params promptParams) string {
 		params.Effort = "n/a"
 	}
 	// Render the cost in USD without scientific notation.
-	cost := "$" + strconv.FormatFloat(params.Message.Cost, 'f', -1, 64)
+	cost := "$" + strconv.FormatFloat(params.Message.Usage.Cost, 'f', -1, 64)
 	// Assemble and return the compact summary header line with the reasoning
 	// effort in brackets after the model name.
-	return fmt.Sprintf("Diff: %d%s chars | Model: %s (%s) | Tokens: %d | Cost: %s", params.DiffChars, truncTag, model, params.Effort, params.Message.TotalTokens, cost)
+	return fmt.Sprintf("Diff: %d%s chars | Model: %s (%s) | Tokens: %d | Cost: %s", params.DiffChars, truncTag, model, params.Effort, params.Message.Usage.TotalTokens, cost)
 }
 
 // promptUser returns the user's selected choice after displaying the candidate
@@ -269,16 +272,16 @@ func promptUser(ctx context.Context, p *lpcli.Prompter, params promptParams) (st
 		fmt.Fprintf(p.Out(), "%s\n\n", formatSummary(params))
 	}
 	// Show the candidate commit message so the user can review it.
-	fmt.Fprintln(p.Out(), params.Message.Text)
+	fmt.Fprintln(p.Out(), params.Message.Envelope.Findings[0])
 	// Separate the message from the metadata, warning, and prompt for readability.
 	fmt.Fprintln(p.Out())
 	// Display the AI confidence score when the message came from the model.
 	if params.ShowAI {
 		// Print the confidence score as a rounded integer percentage.
-		fmt.Fprintf(p.Out(), "Confidence: %.0f%%\n\n", params.Message.Confidence*100)
+		fmt.Fprintf(p.Out(), "Confidence: %.0f%%\n\n", params.Message.Envelope.Confidence*100)
 	}
 	// Warn the user if the message contains a breaking-change marker.
-	warnBreakingChange(p, params.Message.Text)
+	warnBreakingChange(p, params.Message.Envelope.Findings[0])
 	// Ask the user what to do via the selection seam.
 	choice, err := selectChoice(ctx, p, lpcli.SelectOptions{
 		Message: "Apply this commit?",
