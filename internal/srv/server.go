@@ -13,9 +13,11 @@ import (
 	"strings"  // Import the strings package for whitespace validation.
 	"time"     // Import the time package for the generation timeout buffer.
 
-	"github.com/thorsphere/lpsrv"    // Import the lpsrv package for HTTP middleware and Cloud Run lifecycle management.
-	"github.com/thorsphere/tscommit" // Import the tscommit package for non-interactive commit message generation.
-	"github.com/thorsphere/tserr"    // Import the tserr package for structured error construction.
+	"github.com/thorsphere/lpsrv"                 // Import the lpsrv package for HTTP middleware and Cloud Run lifecycle management.
+	"github.com/thorsphere/tsaiclient"            // Import the tsaiclient package for the structured response type.
+	"github.com/thorsphere/tscommit"              // Import the tscommit package for non-interactive commit message generation.
+	"github.com/thorsphere/tscommit/internal/api" // Import the api package for the shared generation contract.
+	"github.com/thorsphere/tserr"                 // Import the tserr package for structured error construction.
 )
 
 // CommitServer serves unauthenticated health probes and bearer-authenticated
@@ -25,24 +27,17 @@ type CommitServer struct {
 	mux *http.ServeMux      // The request multiplexer for the service endpoints.
 }
 
-// retrieveRequest holds the JSON payload for commit message generation.
-type retrieveRequest struct {
-	Diff string `json:"diff"` // The unified git diff to summarize.
-}
-
-// Service endpoints, request limits, and generation time budget.
+// Health endpoint and generation time budget.
 const (
-	generateEndpoint = "/commit/generate"                            // The endpoint for generating commit messages from diffs.
-	healthEndpoint   = "/commit/healthz"                             // The liveness and readiness probe endpoint.
-	maxBodyBytes     = 128 << 10                                     // The maximum request body size in bytes (128 KiB).
-	generateTimeout  = tscommit.MaxGenerateDuration + 15*time.Second // The request deadline with grace above the generation budget.
+	healthEndpoint  = "/commit/healthz"                             // The liveness and readiness probe endpoint.
+	generateTimeout = tscommit.MaxGenerateDuration + 15*time.Second // The request deadline with grace above the generation budget.
 )
 
 // decodeDiff returns the original diff from the bounded JSON request body, or
 // an HTTP error status and error if the payload is invalid or the diff is blank.
 func decodeDiff(w http.ResponseWriter, r *http.Request) (string, int, error) {
 	// Decode a single JSON payload within the request size limit.
-	req, status, err := lpsrv.DecodeJSON[retrieveRequest](w, r, maxBodyBytes)
+	req, status, err := lpsrv.DecodeJSON[api.GenerateRequest](w, r, api.MaxBodyBytes)
 	// Preserve the codec's status and error on failure.
 	if err != nil {
 		// Return no diff for an invalid payload.
@@ -78,7 +73,7 @@ func NewCommitServer(tok string) (*CommitServer, error) {
 	// Register the unauthenticated health probe.
 	s.mux.Handle(healthEndpoint, lpsrv.HealthHandler())
 	// Require authentication before handling commit generation requests.
-	s.mux.Handle(generateEndpoint, lpsrv.RequireBearerAuth(tok, http.HandlerFunc(s.retrieveHandler)))
+	s.mux.Handle(api.GeneratePath, lpsrv.RequireBearerAuth(tok, http.HandlerFunc(s.retrieveHandler)))
 	// Return the configured server.
 	return s, nil
 }
@@ -89,9 +84,9 @@ func (s *CommitServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mux.ServeHTTP(w, r)
 }
 
-// generateMessage returns a generated message for diff. Tests swap this seam
+// generateMessage returns a structured completion for diff. Tests swap this seam
 // to avoid contacting the provider.
-var generateMessage = func(ctx context.Context, gen *tscommit.Generator, diff string) (tscommit.Message, error) {
+var generateMessage = func(ctx context.Context, gen *tscommit.Generator, diff string) (tsaiclient.JSONResult, error) {
 	// Delegate to the generator.
 	return gen.Generate(ctx, diff)
 }
