@@ -135,30 +135,32 @@ func TestServiceGenerate(t *testing.T) {
 	}
 	// Define a request diff with significant whitespace.
 	const diff = "diff --git a/file b/file\n+  indentation\n"
-	// Define the expected response metadata.
-	want := tsaiclient.JSONResult{
+	// Define the response metadata common to both success cases.
+	baseResult := tsaiclient.JSONResult{
 		Envelope: tsaiclient.Envelope{Findings: []string{"feat(cli): use service"}, Confidence: 0.91},
 		Model:    "remote-model",
 		Usage:    tsaiclient.Usage{PromptTokens: 32, CompletionTokens: 10, ReasoningTokens: 5, TotalTokens: 42, Cost: 0.002},
 	}
 	// Define service responses and failure cases.
 	cases := []struct {
-		name    string // The test case name.
-		status  int    // The response status, or zero for a transport failure.
-		body    string // The response body.
-		wantErr string // The expected diagnostic substring, if any.
+		name       string // The test case name.
+		status     int    // The response status, or zero for a transport failure.
+		body       string // The response body.
+		wantErr    string // The expected diagnostic substring, if any.
+		wantEffort string // The configured reasoning effort expected on success.
 	}{
-		{"success", http.StatusOK, `{"Envelope":{"findings":["feat(cli): use service"],"confidence":0.91},"Model":"remote-model","Truncated":false,"Usage":{"PromptTokens":32,"CompletionTokens":10,"ReasoningTokens":5,"TotalTokens":42,"Cost":0.002}}`, ""},
-		{"unauthorized", http.StatusUnauthorized, "private-response", "HTTP 401"},
-		{"redirect", http.StatusTemporaryRedirect, "private-response", "HTTP 307"},
-		{"server error", http.StatusInternalServerError, "private-response", "HTTP 500"},
-		{"transport failure", 0, "", "transport failure"},
-		{"malformed JSON", http.StatusOK, "private-response", "expected a JSON message"},
-		{"empty message", http.StatusOK, `{"Envelope":{"findings":["  "]}}`, "commit service message"},
-		{"missing finding", http.StatusOK, `{"Envelope":{"findings":[]}}`, "commit service message"},
-		{"multiple findings", http.StatusOK, `{"Envelope":{"findings":["first","second"]}}`, "expected one complete finding"},
-		{"truncated finding", http.StatusOK, `{"Envelope":{"findings":["partial"]},"Truncated":true}`, "expected one complete finding"},
-		{"oversized response", http.StatusOK, strings.Repeat("x", (128<<10)+1), "exceeds size limit"},
+		{"success", http.StatusOK, `{"Envelope":{"findings":["feat(cli): use service"],"confidence":0.91},"Model":"remote-model","ReasoningEffort":"medium","Truncated":false,"Usage":{"PromptTokens":32,"CompletionTokens":10,"ReasoningTokens":5,"TotalTokens":42,"Cost":0.002}}`, "", "medium"},
+		{"success without effort field", http.StatusOK, `{"Envelope":{"findings":["feat(cli): use service"],"confidence":0.91},"Model":"remote-model","Truncated":false,"Usage":{"PromptTokens":32,"CompletionTokens":10,"ReasoningTokens":5,"TotalTokens":42,"Cost":0.002}}`, "", ""},
+		{"unauthorized", http.StatusUnauthorized, "private-response", "HTTP 401", ""},
+		{"redirect", http.StatusTemporaryRedirect, "private-response", "HTTP 307", ""},
+		{"server error", http.StatusInternalServerError, "private-response", "HTTP 500", ""},
+		{"transport failure", 0, "", "transport failure", ""},
+		{"malformed JSON", http.StatusOK, "private-response", "expected a JSON message", ""},
+		{"empty message", http.StatusOK, `{"Envelope":{"findings":["  "]}}`, "commit service message", ""},
+		{"missing finding", http.StatusOK, `{"Envelope":{"findings":[]}}`, "commit service message", ""},
+		{"multiple findings", http.StatusOK, `{"Envelope":{"findings":["first","second"]}}`, "expected one complete finding", ""},
+		{"truncated finding", http.StatusOK, `{"Envelope":{"findings":["partial"]},"Truncated":true}`, "expected one complete finding", ""},
+		{"oversized response", http.StatusOK, strings.Repeat("x", (128<<10)+1), "exceeds size limit", ""},
 	}
 	// Run through the real encoder and decoder without network access.
 	for _, tc := range cases {
@@ -200,8 +202,12 @@ func TestServiceGenerate(t *testing.T) {
 				if err != nil {
 					t.Fatal(tserr.NilExpected(&tserr.NilExpectedArgs{Op: "Generate", Err: err}))
 				}
-				// Compare the entire response, including usage and confidence.
-				if got.Model != want.Model || got.Truncated != want.Truncated || got.Usage != want.Usage ||
+				// Copy the common result for the current success case.
+				want := baseResult
+				// Set the effort expected for the current response.
+				want.ReasoningEffort = tc.wantEffort
+				// Check all completion metadata and the envelope.
+				if got.Model != want.Model || got.ReasoningEffort != want.ReasoningEffort || got.Truncated != want.Truncated || got.Usage != want.Usage ||
 					got.Envelope.Confidence != want.Envelope.Confidence || !slices.Equal(got.Envelope.Findings, want.Envelope.Findings) {
 					t.Errorf("message = %+v, want %+v", got, want)
 				}
