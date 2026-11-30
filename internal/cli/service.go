@@ -180,6 +180,6 @@ func (c *serviceClient) generate(ctx context.Context, diff string) (tsaiclient.J
 	if len(result.Envelope.Findings) == 0 || strings.TrimSpace(result.Envelope.Findings[0]) == "" {
 		return tsaiclient.JSONResult{}, tserr.Empty("commit service message")
 	}
-	// Return the validated response without dropping usage fields.
+	// Return the validated response with all completion metadata intact.
 	return result, nil
 }
