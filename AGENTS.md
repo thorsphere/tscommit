@@ -62,8 +62,9 @@ never run by unit tests, so their statements cannot be covered.
 - **Logging:** Service components: structured JSON logging to stdout (GCP Cloud Logging compatible) via tslog. CLI: human-readable output; tslog for diagnostics.
 
 ### 3. Coding Style (match the existing codebase exactly)
-- **File header:** Every `.go` file starts with the thorsphere copyright
-  notice (FSL-1.1-ALv2, see any existing file) followed by the package clause.
+- **File header:** Start every `.go` file with the thorsphere copyright notice
+  and `SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0`. Follow the
+  header in [`generate.go`](generate.go), including its reference to `LICENSE.md`.
 - **Imports:** Precede the import block with `// Import packages` and annotate
   every import inline, e.g. `"strings" // Import the strings package for string manipulation.`
 - **Comments:** Doc comment on every declaration — functions (exported
@@ -115,7 +116,10 @@ never run by unit tests, so their statements cannot be covered.
 - Format check: `gofmt -l .` (must output nothing)
 - Toolchain: latest Go toolchain (per `go.mod`)
 
-### 5. Commit Messages
+### 5. Changes and Commit Messages
+- Prefer compatibility for exported signatures and observable behavior. In AI-assisted reviews, recommend intentional breaking changes when the benefit justifies the migration cost. Clearly label each as a breaking change in the review response, explain why it is worth making, and state what consumers must do to migrate.
+- Update affected definitions, tests, fixtures, Go documentation, and
+  [README examples](README.md) together.
 - Commits in this repository follow strict Conventional Commits:
   `<type>(<scope>)[!]: <imperative description>` with a header ≤72 characters,
   a body wrapped at 72 characters explaining WHAT and WHY, and a
