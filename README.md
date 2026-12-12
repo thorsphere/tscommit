@@ -17,8 +17,8 @@ Package `tscommit` generates conventional git commit messages from diffs
 via a configured AI provider. It is a component-agnostic library: the AI
 provider API key is read from the environment, and no state is persisted
 locally. The non-interactive generation core (`Generator`) is reusable by
-any service or workflow. The interactive CLI calls the tscommit service,
-drives user review, and creates the commit locally.
+any service or workflow. The CLI calls the tscommit service and creates
+the commit locally, automatically or after user confirmation.
 
 ---
 
@@ -43,9 +43,10 @@ drives user review, and creates the commit locally.
 - **Completion metadata for metering**: `tsaiclient.JSONResult` reports the
   serving `Model` and `Usage` across all generation attempts, including
   provider-reported token counts and cost in USD.
-- **Interactive review loop**: accept, edit in `$EDITOR`, regenerate, or
-  cancel before anything is committed. User-edited messages are
-  authoritative and never re-validated.
+- **Confidence-based auto-commit**: generated messages with confidence of
+  75% or higher are committed without confirmation. Below 75%, accept,
+  edit in `$EDITOR`, regenerate, or cancel. User-edited messages still
+  require confirmation and are never re-validated.
 - **Breaking-change awareness**: prominent warning when the message
   carries a Conventional Commits breaking-change marker.
 - **Large-diff handling**: the CLI caps staged diffs at 100,000 runes and
@@ -66,9 +67,10 @@ drives user review, and creates the commit locally.
 2. Send the diff to `POST /commit/generate` with the service bearer token.
   The service calls the AI provider, validates the generated message, and
   returns the message and completion metadata.
-3. In the interactive workflow, present the message and model confidence
-   and ask the user to **commit**, **edit**, **regenerate**, or **cancel**.
-4. On commit, create the git commit with the reviewed message.
+3. Display the generated message and model confidence. If the unrounded
+  confidence is at least 75%, create the git commit without prompting.
+  Otherwise, ask the user to **commit**, **edit**, **regenerate**, or
+  **cancel**. The same threshold applies to regenerated messages.
 
 ---
 
@@ -110,8 +112,8 @@ git add -A
 ./tscommit
 ```
 
-You will be shown the generation summary, the generated message, and asked
-what to do:
+Below 75% confidence, you will see the generation summary and the generated
+message, and be asked what to do:
 
 ```sh
 Diff: 1420 chars | Model: google/gemini-3-flash-preview (n/a) | Tokens: 412 | Cost: $0.00031
@@ -121,7 +123,7 @@ feat(git): add staged-diff truncation
 Large diffs can exceed the service request limit. Truncate before
 sending so the request fits.
 
-Confidence: 78%
+Confidence: 72%
 
 Apply this commit? [Y/e/r/n] (Y=commit, e=edit, r=regenerate, n=cancel):
 ```
