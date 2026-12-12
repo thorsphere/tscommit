@@ -245,6 +245,7 @@ func TestRunContext(t *testing.T) {
 		editErr      error     // The error the fake editor returns.
 		commitErr    error     // The canned commit failure.
 		choices      []string  // Optional canned choice values returned by the selectChoice seam.
+		noPrompt     bool      // Whether the selection seam must not be called.
 		cancelled    bool      // Whether the context is cancelled before the run.
 		wantErr      bool      // Whether an error is expected.
 		wantErrText  string    // Text the error must contain.
@@ -257,16 +258,40 @@ func TestRunContext(t *testing.T) {
 		wantOutText  string    // Optional text that must appear in the captured output.
 	}{
 		{
-			name:        "accept commits the generated message",
+			name:        "accept commits just below the threshold even when display rounds up",
 			key:         testKey,
 			diffOut:     diff,
-			script:      []genTurn{okGen(firstMsg, 0.91)},
+			script:      []genTurn{okGen(firstMsg, 0.749)},
 			wantDiff:    1,
 			wantCommits: []string{firstMsg},
 			wantCalls:   1,
 			wantConfCnt: 1,
 			wantOutText: "Diff: 33 chars | Model: google/gemini-4-hydrogen (low) | Tokens: 320 | Cost: $0.0025",
 			input:       "y\n",
+		},
+		{
+			name:        "exactly 75 percent commits without prompting",
+			key:         testKey,
+			diffOut:     diff,
+			script:      []genTurn{okGen(firstMsg, 0.75)},
+			noPrompt:    true,
+			wantDiff:    1,
+			wantCommits: []string{firstMsg},
+			wantCalls:   1,
+			wantConfCnt: 1,
+			wantOutText: "Confidence: 75%",
+		},
+		{
+			name:        "above 75 percent commits without prompting",
+			key:         testKey,
+			diffOut:     diff,
+			script:      []genTurn{okGen(firstMsg, 0.91)},
+			noPrompt:    true,
+			wantDiff:    1,
+			wantCommits: []string{firstMsg},
+			wantCalls:   1,
+			wantConfCnt: 1,
+			wantOutText: firstMsg,
 		},
 		{
 			name:  "truncated staged diff is passed to generation unchanged",
@@ -286,7 +311,7 @@ func TestRunContext(t *testing.T) {
 			key:         testKey,
 			input:       "\n",
 			diffOut:     diff,
-			script:      []genTurn{okGen(firstMsg, 0.91)},
+			script:      []genTurn{okGen(firstMsg, 0.70)},
 			wantDiff:    1,
 			wantCommits: []string{firstMsg},
 			wantCalls:   1,
@@ -297,7 +322,7 @@ func TestRunContext(t *testing.T) {
 			key:         testKey,
 			input:       "n\n",
 			diffOut:     diff,
-			script:      []genTurn{okGen(firstMsg, 0.91)},
+			script:      []genTurn{okGen(firstMsg, 0.70)},
 			wantErr:     true,
 			wantErrText: "commit aborted by user",
 			wantDiff:    1,
@@ -309,7 +334,7 @@ func TestRunContext(t *testing.T) {
 			key:          testKey,
 			input:        "e\ny\n",
 			diffOut:      diff,
-			script:       []genTurn{okGen(firstMsg, 0.91)},
+			script:       []genTurn{okGen(firstMsg, 0.70)},
 			editOut:      editedMsg,
 			wantEditText: firstMsg,
 			wantDiff:     1,
@@ -322,18 +347,30 @@ func TestRunContext(t *testing.T) {
 			key:         testKey,
 			input:       "r\ny\n",
 			diffOut:     diff,
-			script:      []genTurn{okGen(firstMsg, 0.75), okGen(secondMsg, 0.94)},
+			script:      []genTurn{okGen(firstMsg, 0.70), okGen(secondMsg, 0.74)},
 			wantDiff:    1,
 			wantCommits: []string{secondMsg},
 			wantCalls:   2,
 			wantConfCnt: 2, // Shown on both AI-generated turns.
 		},
 		{
-			name:        "breaking change warns before accept",
+			name:        "regeneration can meet the threshold and commit without another prompt",
 			key:         testKey,
-			input:       "y\n",
+			input:       "r\n",
+			diffOut:     diff,
+			script:      []genTurn{okGen(firstMsg, 0.70), okGen(secondMsg, 0.94)},
+			wantDiff:    1,
+			wantCommits: []string{secondMsg},
+			wantCalls:   2,
+			wantConfCnt: 2,
+			wantOutText: "Committed automatically.",
+		},
+		{
+			name:        "breaking change warns before auto-commit",
+			key:         testKey,
 			diffOut:     diff,
 			script:      []genTurn{okGen(breakingMsg, 0.88)},
+			noPrompt:    true,
 			wantDiff:    1,
 			wantCommits: []string{breakingMsg},
 			wantCalls:   1,
@@ -345,7 +382,7 @@ func TestRunContext(t *testing.T) {
 			key:          testKey,
 			input:        "e\n",
 			diffOut:      diff,
-			script:       []genTurn{okGen(firstMsg, 0.91)},
+			script:       []genTurn{okGen(firstMsg, 0.70)},
 			editErr:      errFake, // The editor failure defined in prompt_user_test.go.
 			wantEditText: firstMsg,
 			wantErr:      true,
@@ -359,7 +396,7 @@ func TestRunContext(t *testing.T) {
 			key:          testKey,
 			input:        "e\n",
 			diffOut:      diff,
-			script:       []genTurn{okGen(firstMsg, 0.91)},
+			script:       []genTurn{okGen(firstMsg, 0.70)},
 			editOut:      " \t\n",
 			wantEditText: firstMsg,
 			wantErr:      true,
@@ -384,7 +421,7 @@ func TestRunContext(t *testing.T) {
 			key:         testKey,
 			input:       "r\n",
 			diffOut:     diff,
-			script:      []genTurn{okGen(firstMsg, 0.91), {err: genErr}},
+			script:      []genTurn{okGen(firstMsg, 0.70), {err: genErr}},
 			wantErr:     true,
 			wantErrText: "provider boom",
 			wantDiff:    1,
@@ -392,11 +429,11 @@ func TestRunContext(t *testing.T) {
 			wantConfCnt: 1,
 		},
 		{
-			name:        "commit failure surfaces",
+			name:        "auto-commit failure surfaces without prompting",
 			key:         testKey,
-			input:       "y\n",
 			diffOut:     diff,
 			script:      []genTurn{okGen(firstMsg, 0.91)},
+			noPrompt:    true,
 			commitErr:   tserr.Op(&tserr.OpArgs{Op: "commit", Fn: "git", Err: errors.New("exit status 1")}), // The wrapped commit failure as git.Commit returns it.
 			wantErr:     true,
 			wantErrText: "commit git failed",
@@ -439,7 +476,7 @@ func TestRunContext(t *testing.T) {
 			key:         testKey,
 			input:       "y\n",
 			diffOut:     diff,
-			script:      []genTurn{okGen(firstMsg, 0.91)},
+			script:      []genTurn{okGen(firstMsg, 0.70)},
 			cancelled:   true,
 			wantErr:     true,
 			wantErrText: "commit aborted by user",
@@ -448,11 +485,23 @@ func TestRunContext(t *testing.T) {
 			wantConfCnt: 1,
 		},
 		{
+			name:        "cancelled context prevents auto-commit",
+			key:         testKey,
+			diffOut:     diff,
+			script:      []genTurn{okGen(firstMsg, 0.91)},
+			noPrompt:    true,
+			cancelled:   true,
+			wantErr:     true,
+			wantErrText: "commit aborted by user",
+			wantDiff:    1,
+			wantCalls:   1,
+		},
+		{
 			name:        "exhausted input aborts at the prompt",
 			key:         testKey,
 			input:       "",
 			diffOut:     diff,
-			script:      []genTurn{okGen(firstMsg, 0.91)},
+			script:      []genTurn{okGen(firstMsg, 0.70)},
 			wantErr:     true,
 			wantErrText: "tscommit aborted by user", // The raw prompter abort passes through abortOr.
 			wantDiff:    1,
@@ -463,7 +512,7 @@ func TestRunContext(t *testing.T) {
 			name:        "unhandled choice warns and re-prompts before accepting",
 			key:         testKey,
 			diffOut:     diff,
-			script:      []genTurn{okGen(firstMsg, 0.91)},
+			script:      []genTurn{okGen(firstMsg, 0.70)},
 			choices:     []string{"surprise", cli.ChoiceAccept},
 			wantDiff:    1,
 			wantCommits: []string{firstMsg},
@@ -491,12 +540,16 @@ func TestRunContext(t *testing.T) {
 			fake := &fakeGenerate{script: tc.script}
 			// Swap the generation seam for the duration of the test.
 			t.Cleanup(cli.SetGenerateMessage(fake.run))
-			// Swap the selection seam when the scenario specifies explicit choice values.
-			if len(tc.choices) > 0 {
+			// Swap the selection seam when prompting is forbidden or choices are scripted.
+			if tc.noPrompt || len(tc.choices) > 0 {
 				// Track the current index in the scripted choice sequence.
 				choiceIdx := 0
 				// Swap selectChoice for the duration of the subtest.
 				t.Cleanup(cli.SetSelectChoice(func(_ context.Context, _ *lpcli.Prompter, _ lpcli.SelectOptions) (string, error) {
+					// Report unexpected prompt calls even in scenarios expecting an error.
+					if tc.noPrompt {
+						t.Error("unexpected confirmation prompt")
+					}
 					// Return an error if the scripted choices are exhausted.
 					if choiceIdx >= len(tc.choices) {
 						return "", errors.New("selectChoice script exhausted")
@@ -569,6 +622,10 @@ func TestRunContext(t *testing.T) {
 			}
 			// Read the captured output once for layout checks.
 			out := captured()
+			// Check that skipped prompts report success only after a successful commit.
+			if tc.noPrompt && strings.Contains(out, "Committed automatically.") == tc.wantErr {
+				t.Errorf("unexpected auto-commit status in output: %q", out)
+			}
 			// Check the breaking-change warning against the captured output.
 			if warn := strings.Contains(out, cli.BreakingWarning); warn != tc.wantWarn {
 				t.Errorf("breaking-change warning present = %v, want %v", warn, tc.wantWarn)
@@ -623,7 +680,7 @@ func TestRun(t *testing.T) {
 			key:         "sk-or-v1-test-key",
 			input:       "y\n",
 			diffOut:     diff,
-			script:      []genTurn{okGen(msg, 0.9)},
+			script:      []genTurn{okGen(msg, 0.70)},
 			wantDiff:    1,
 			wantCommits: []string{msg},
 		},
@@ -639,7 +696,7 @@ func TestRun(t *testing.T) {
 			key:         "sk-or-v1-test-key",
 			input:       "n\n",
 			diffOut:     diff,
-			script:      []genTurn{okGen(msg, 0.9)},
+			script:      []genTurn{okGen(msg, 0.70)},
 			wantErr:     true,
 			wantErrText: "commit aborted by user",
 			wantDiff:    1,
