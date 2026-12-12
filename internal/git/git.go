@@ -1,6 +1,8 @@
-// Copyright (c) 2026 thorsphere.
-// All Rights Reserved. Use is governed by the Functional Source License v1.1
-// (FSL-1.1-ALv2) that can be found in the LICENSE file.
+// Required Notice: Copyright (c) 2026 thorsphere (https://thorsphere.com)
+//
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Use is governed by the PolyForm Noncommercial License 1.0.0 that can be
+// found in the LICENSE.md file. Any use not permitted by the license requires a separate license.
 
 package git
 
@@ -15,6 +17,7 @@ import (
 	"strings" // Import the strings package for trimming diagnostic text.
 
 	"github.com/thorsphere/tserr" // Import the tserr package for error handling.
+	"github.com/thorsphere/tslog" // Import the tslog package for structured logging.
 )
 
 // TruncatedSuffix is the marker appended by StagedDiff when the staged diff
@@ -98,13 +101,22 @@ func StagedDiff(ctx context.Context, maxLen int) (string, error) {
 	return diff, nil
 }
 
-// commit creates a git commit with the message msg.
+// logCommitOutput logs the successful Git summary at Info level.
+var logCommitOutput = tslog.Info
+
+// Commit creates a git commit with the message msg and logs its stdout at Info level.
 func Commit(ctx context.Context, msg string) error {
-	// Create a new git commit with the given message msg, streaming output to
-	// os.Stdout and os.Stderr.
-	if err := runGit(ctx, os.Stdout, os.Stderr, "commit", "-m", msg); err != nil {
-		// If an error occurs, return an error.
-		return tserr.Op(&tserr.OpArgs{Op: "commit", Fn: "git", Err: err})
+	// Capture stdout while keeping Git and hook diagnostics on stderr live.
+	var stdout bytes.Buffer
+	// Run the commit and retain any stdout diagnostic on failure.
+	if err := runGit(ctx, &stdout, os.Stderr, "commit", "-m", msg); err != nil {
+		// Wrap the failure with the command context and any stdout diagnostic.
+		return tserr.Op(&tserr.OpArgs{Op: "commit", Fn: "git", Err: gitErr(err, strings.TrimSpace(stdout.String()))})
+	}
+	// Log a non-empty summary without writing raw Git stdout to the terminal.
+	if summary := strings.TrimSpace(stdout.String()); summary != "" {
+		// Send the summary to the Info logger.
+		logCommitOutput(summary)
 	}
 	// Return no error to indicate success.
 	return nil
