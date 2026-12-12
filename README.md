@@ -157,6 +157,7 @@ files.
 | `API_TOKEN` | Service | Application bearer token accepted by the service. |
 | `OPENROUTER_API_KEY` | Service and direct library users | OpenRouter credential. Keep it out of the CLI environment. |
 | `EDITOR` | no | Editor opened for the `edit` action (inherited from your shell/git setup). |
+| `TSCOMMIT_LOG_LEVEL` | CLI | Set to `info` to log Git's commit summary. By default, the CLI only logs warnings and above. |
 
 Generation defaults to a cap of 16,000 completion tokens, low reasoning
 effort, and a 2-minute provider request timeout. Temperature is unset, so
@@ -175,9 +176,20 @@ cost in USD, across all attempts for that request,
 including attempts rejected for invalid format or truncation. Failed requests
 use the HTTP error response, not a result with usage.
 
-### Cloud Run staging access
+### Cloud Run deployments
 
-Set `GOOGLE_CLOUD_RUN_ACCESS=public` in the GitHub `staging` environment.
+Pushes to `main` deploy to the Google Cloud staging project. Pushing a
+version tag matching `v[0-9]*` (for example, `v1.0.3`) deploys the tagged
+commit to the Google Cloud production project. Publishing a GitHub Release
+for an existing tag does not trigger a deployment.
+
+Configure the same `GOOGLE_*` variable names in the GitHub `staging` and
+`production` environments, with each environment's own project and deployer
+identity. Restrict `production` to release tags in GitHub and scope its
+Google Cloud Workload Identity Federation access to the production environment.
+
+To allow clients to connect without a Google identity token, set
+`GOOGLE_CLOUD_RUN_ACCESS=public` in the corresponding GitHub environment.
 The workflow passes it to `deploy.sh` as `CLOUD_RUN_ACCESS`, which requires
 an explicit `public` or `private` value. Public deployments disable the Cloud Run
 Invoker IAM check and fail if `/commit/healthz` does not return HTTP 200
@@ -281,22 +293,15 @@ See the [Go Package Documentation](https://pkg.go.dev/github.com/thorsphere/tsco
 
 ## ⚖️ License & Commercial Usage
 
-Copyright (c) 2026 thorsphere. All rights reserved.
+Required Notice: Copyright (c) 2026 thorsphere (https://thorsphere.com)
 
-This project is licensed under the **Functional Source License v1.1 (FSL-1.1-ALv2)**. 
-
-* The use, modification, and redistribution of this Go package is completely free for private, educational, non-commercial, and internal purposes. 
-* If you are a company or institution looking to use this package in a commercial product, service, or business environment, you must secure a commercial license.
-* Each version of this software automatically converts to the fully open-source Apache License, Version 2.0 on the second anniversary of its release.
-
-For full details, please see the [LICENSE](LICENSE.md) file.
+This project is publicly available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md) (`PolyForm-Noncommercial-1.0.0`). That license permits noncommercial purposes and certain uses by qualifying organizations. If your intended use is not permitted by the public license, contact thorsphere for a separate license.
 
 ### 💼 Commercial Licensing & Inquiries
 
-To purchase a commercial license or discuss support options, please reach out directly:
+To purchase a commercial license or discuss custom terms, please reach out directly:
 
-* 📩 **Contact:** business at thorsphere dot com
-* 💬 **Response Time:** Usually within a couple of business days.
+- 📩 **Contact:** business at thorsphere dot com
+- 💬 **Response Time:** Usually within a couple of business days.
 
 *Please include your company name and a brief overview of your use case so I can provide the right licensing details.*
-
