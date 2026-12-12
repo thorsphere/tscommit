@@ -1,6 +1,8 @@
-// Copyright (c) 2026 thorsphere.
-// All Rights Reserved. Use is governed by the Functional Source License v1.1
-// (FSL-1.1-ALv2) that can be found in the LICENSE file.
+// Required Notice: Copyright (c) 2026 thorsphere (https://thorsphere.com)
+//
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Use is governed by the PolyForm Noncommercial License 1.0.0 that can be
+// found in the LICENSE.md file. Any use not permitted by the license requires a separate license.
 
 // Package main is the entry point for the tscommit CLI helper, an
 // interactive command-line tool that generates conventional git commit
@@ -23,8 +25,20 @@ import (
 // main is the entry point for the tscommit command-line tool.
 // It sets up logging, handles signals, and runs the tscommit workflow.
 func main() {
-	// Set the logging level to Info for the tscommit workflow.
-	tslog.SetLevel(tslog.InfoLevel)
+	// Suppress informational logs, including the Git summary, by default.
+	level := tslog.WarnLevel
+	// Enable informational logs when explicitly requested.
+	if os.Getenv("TSCOMMIT_LOG_LEVEL") == "info" {
+		// Include Info records alongside warnings and errors.
+		level = tslog.InfoLevel
+	}
+	// Configure the logger before starting the workflow.
+	if err := tslog.SetLevel(level); err != nil {
+		// Report any logging configuration failure.
+		tslog.Error(err)
+		// Stop before starting the workflow.
+		os.Exit(1)
+	}
 	// Set up a context that is canceled on interrupt signals (Ctrl+C) or termination signals.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	// Ensure that the context is canceled when the program exits.
