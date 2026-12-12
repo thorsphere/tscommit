@@ -44,6 +44,9 @@ const breakingWarning = "⚠ BREAKING CHANGE detected. This commit triggers a ma
 // read by the interactive CLI workflow before applying the service byte limit.
 const maxDiffChars = 100000 // The staged diff size limit.
 
+// autoCommitConfidence is the minimum model confidence required to skip confirmation.
+const autoCommitConfidence = 0.75
+
 // breakingFooterRe matches a "BREAKING CHANGE:" or "BREAKING-CHANGE:" footer
 // line (anchored to the start of a line).
 var breakingFooterRe = regexp.MustCompile(`(?m)^BREAKING[- ]CHANGE:`)
@@ -99,16 +102,15 @@ var commit = git.Commit
 // tests script generation outcomes without a network call.
 var generateMessage = (*serviceClient).generate
 
-// Run executes the interactive tscommit workflow with a background context.
+// Run executes the tscommit workflow with a background context.
 func Run() error {
 	// Delegate to RunContext with a background context.
 	return RunContext(context.Background())
 }
 
-// RunContext executes the interactive tscommit workflow with ctx: builds a
-// service client from environment configuration, reads and bounds the staged
-// git diff, requests a commit message, prompts the user to accept, edit,
-// regenerate, or cancel, and creates the git commit upon acceptance.
+// RunContext generates a message for the staged diff and commits it with ctx
+// when model confidence is at least 75% or the user accepts it. Otherwise it
+// offers review, including editing, regenerating, and canceling.
 func RunContext(ctx context.Context) error {
 	// Reject a missing context before reading configuration or invoking git.
 	if ctx == nil {
@@ -149,8 +151,25 @@ func RunContext(ctx context.Context) error {
 		Truncated: truncated,
 		ShowAI:    true,
 	}
-	// Prompt the user until they accept, edit, regenerate, or cancel.
+	// Evaluate each candidate before deciding whether to ask for review.
 	for {
+		// Use the unrounded score and require a fresh AI candidate with a valid confidence.
+		if confidence := params.Message.Envelope.Confidence; params.ShowAI && confidence >= autoCommitConfidence && confidence <= 1 {
+			// Do not start a commit if the run was canceled during generation.
+			if ctx.Err() != nil {
+				return tserr.Aborted("commit")
+			}
+			// Show the generated message and metadata without prompting for input.
+			showCandidate(p, params)
+			// Return any git failure without reporting success.
+			if err := commit(ctx, params.Message.Envelope.Findings[0]); err != nil {
+				return abortOr(ctx, err)
+			}
+			// Confirm that the local commit succeeded.
+			fmt.Fprintln(p.Out(), "Committed automatically.")
+			// Return no error to indicate success.
+			return nil
+		}
 		// Ask the user what to do with the current message.
 		choice, err := promptUser(ctx, p, params)
 		// Return the error if prompting fails.
@@ -265,17 +284,15 @@ func formatSummary(params promptParams) string {
 	return fmt.Sprintf("Diff: %d%s chars | Model: %s (%s) | Tokens: %d | Cost: %s", params.DiffChars, truncTag, model, effort, params.Message.Usage.TotalTokens, cost)
 }
 
-// promptUser returns the user's selected choice after displaying the candidate
-// commit message from params, the AI summary and confidence score if
-// params.ShowAI is true, and a warning if the message declares a breaking
-// change. It returns an empty choice and an error if prompting fails.
-func promptUser(ctx context.Context, p *lpcli.Prompter, params promptParams) (string, error) {
+// showCandidate displays the candidate from params, its AI metadata when
+// available, and a warning if the message declares a breaking change.
+func showCandidate(p *lpcli.Prompter, params promptParams) {
 	// Show the AI generation summary before the commit message when enabled.
 	if params.ShowAI {
 		// Print the compact summary header followed by a blank line.
 		fmt.Fprintf(p.Out(), "%s\n\n", formatSummary(params))
 	}
-	// Show the candidate commit message so the user can review it.
+	// Show the candidate commit message.
 	fmt.Fprintln(p.Out(), params.Message.Envelope.Findings[0])
 	// Separate the message from the metadata, warning, and prompt for readability.
 	fmt.Fprintln(p.Out())
@@ -286,6 +303,13 @@ func promptUser(ctx context.Context, p *lpcli.Prompter, params promptParams) (st
 	}
 	// Warn the user if the message contains a breaking-change marker.
 	warnBreakingChange(p, params.Message.Envelope.Findings[0])
+}
+
+// promptUser displays the candidate from params and returns the user's
+// selected choice, or an empty choice and an error if prompting fails.
+func promptUser(ctx context.Context, p *lpcli.Prompter, params promptParams) (string, error) {
+	// Display the candidate before asking for a choice.
+	showCandidate(p, params)
 	// Ask the user what to do via the selection seam.
 	choice, err := selectChoice(ctx, p, lpcli.SelectOptions{
 		Message: "Apply this commit?",
