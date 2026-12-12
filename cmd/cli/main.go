@@ -7,7 +7,8 @@
 // Package main is the entry point for the tscommit CLI helper, an
 // interactive command-line tool that generates conventional git commit
 // messages from the staged diff via the tscommit service and creates
-// the commit after user review. It reads its configuration exclusively from
+// the commit automatically at 75% confidence or higher, or after user
+// confirmation. It reads its configuration exclusively from
 // environment variables, binds no port, and persists no local state.
 package main
 
