@@ -1,28 +1,21 @@
-name: Deploy staging
+name: Deploy to Cloud Run
 
 on:
   push:
     branches: [main]
+    tags: ['v[0-9]*']
 
 permissions:
   contents: read
   id-token: write
 
-concurrency:
-  group: cloud-run-staging
-  cancel-in-progress: false
-
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    environment: staging
-    env:
-      PROJECT_ID: ${{ vars.GOOGLE_PROJECT_ID }}
-      REGION: ${{ vars.GOOGLE_REGION }}
-      SERVICE_NAME: ${{ vars.GOOGLE_SERVICE_NAME }}
-      ARTIFACT_REPOSITORY: ${{ vars.GOOGLE_ARTIFACT_REPOSITORY }}
-      RUNTIME_SERVICE_ACCOUNT: ${{ vars.GOOGLE_RUNTIME_SERVICE_ACCOUNT }}
-      CLOUD_RUN_ACCESS: ${{ vars.GOOGLE_CLOUD_RUN_ACCESS }}
+    environment: ${{ github.ref_type == 'tag' && 'production' || 'staging' }}
+    concurrency:
+      group: cloud-run-${{ github.ref_type == 'tag' && 'production' || 'staging' }}
+      cancel-in-progress: false
     steps:
       - name: Check out the commit
         uses: actions/checkout@v6
@@ -32,7 +25,7 @@ jobs:
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v3
         with:
-          project_id: ${{ env.PROJECT_ID }}
+          project_id: ${{ vars.GOOGLE_PROJECT_ID }}
           workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_PROVIDER }}
           service_account: ${{ vars.GOOGLE_DEPLOYER_SERVICE_ACCOUNT }}
 
@@ -42,6 +35,13 @@ jobs:
           project_id: ${{ vars.GOOGLE_PROJECT_ID }}
 
       - name: Deploy source to Cloud Run
+        env:
+          PROJECT_ID: ${{ vars.GOOGLE_PROJECT_ID }}
+          REGION: ${{ vars.GOOGLE_REGION }}
+          SERVICE_NAME: ${{ vars.GOOGLE_SERVICE_NAME }}
+          ARTIFACT_REPOSITORY: ${{ vars.GOOGLE_ARTIFACT_REPOSITORY }}
+          RUNTIME_SERVICE_ACCOUNT: ${{ vars.GOOGLE_RUNTIME_SERVICE_ACCOUNT }}
+          CLOUD_RUN_ACCESS: ${{ vars.GOOGLE_CLOUD_RUN_ACCESS }}
         run: |
           chmod +x ./deploy.sh
           ./deploy.sh
