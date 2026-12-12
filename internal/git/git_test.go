@@ -1,6 +1,8 @@
-// Copyright (c) 2026 thorsphere.
-// All Rights Reserved. Use is governed by the Functional Source License v1.1
-// (FSL-1.1-ALv2) that can be found in the LICENSE file.
+// Required Notice: Copyright (c) 2026 thorsphere (https://thorsphere.com)
+//
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Use is governed by the PolyForm Noncommercial License 1.0.0 that can be
+// found in the LICENSE.md file. Any use not permitted by the license requires a separate license.
 
 package git_test
 
@@ -143,35 +145,65 @@ func TestStagedDiff(t *testing.T) {
 	}
 }
 
-// TestCommit tests commit: correct git invocation and error wrapping.
+// TestCommit verifies Git invocation, summary logging, and failure diagnostics.
 func TestCommit(t *testing.T) {
+	// Define representative Git output and a command failure.
+	const summary = "[main 1f9d2f1] feat: xyz\n 1 file changed" // The multiline commit summary.
+	// Reuse the command failure to verify that wrapping preserves it.
+	failure := errors.New("exit status 1")
 	// Define the test cases.
 	cases := []struct {
-		name    string
-		msg     string
-		err     error
-		wantErr bool
+		name    string // The case name.
+		out     string // The Git stdout text.
+		err     error  // The Git command error.
+		wantLog string // The expected Info summary, or empty for no record.
 	}{
-		{"success", "feat: xyz", nil, false},
-		{"nothing to commit", "feat: xyz", errors.New("exit status 1"), true},
+		{"summary", summary + "\n", nil, summary},
+		{"empty stdout", "", nil, ""},
+		{"blank stdout", " \n", nil, ""},
+		{"failure with stdout", "nothing to commit\n", failure, ""},
+		{"failure without stdout", "", failure, ""},
 	}
 	// Run the tests.
 	for _, tc := range cases {
 		// Run the test.
 		t.Run(tc.name, func(t *testing.T) {
 			// Create a fake git.
-			fake := &fakeGit{err: tc.err}
+			fake := &fakeGit{out: tc.out, err: tc.err}
 			// Swap the git seam for the duration of the test.
 			useFakeGit(t, fake)
+			// Record summary logs without writing to the terminal.
+			var logs []string
+			// Install the logging seam and restore it after the case.
+			t.Cleanup(git.SetLogCommitOutput(func(msg string) {
+				// Record each logged message.
+				logs = append(logs, msg)
+			}))
 			// Run the commit.
-			err := git.Commit(context.Background(), tc.msg)
-			// if the error state doesn't match, the test fails
-			if (err != nil) != tc.wantErr {
-				t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "Commit error", Actual: fmt.Sprintf("%v", err != nil), Want: fmt.Sprintf("%v", tc.wantErr)}))
+			err := git.Commit(context.Background(), "feat: xyz")
+			// Check that success returns no error and a failure preserves its cause and diagnostic.
+			switch {
+			case tc.err == nil && err != nil:
+				t.Error(tserr.NilExpected(&tserr.NilExpectedArgs{Op: "Commit", Err: err}))
+			case tc.err != nil && err == nil:
+				t.Error(tserr.NilFailed("Commit"))
+			case tc.err != nil && !errors.Is(err, tc.err):
+				t.Errorf("Commit error %v does not wrap %v", err, tc.err)
+			case tc.err != nil && !strings.Contains(err.Error(), strings.TrimSpace(tc.out)):
+				t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "Commit error text", Actual: err.Error(), Want: strings.TrimSpace(tc.out)}))
 			}
-			// if the git invocation is wrong, the test fails
-			wantArgs := []string{"commit", "-m", tc.msg}
-			wantGitArgs(t, fake.args, wantArgs)
+			// Expect no log when no successful summary is available.
+			var wantLogs []string
+			// Otherwise expect exactly one record preserving the multiline summary.
+			if tc.wantLog != "" {
+				wantLogs = []string{tc.wantLog}
+			}
+			// Verify the complete set of log records.
+			if !slices.Equal(logs, wantLogs) {
+				t.Errorf("Commit logs = %q, want %q", logs, wantLogs)
+			}
+			// Verify that Git received the original commit arguments.
+			wantGitArgs(t, fake.args, []string{"commit", "-m", "feat: xyz"})
 		})
 	}
 }
