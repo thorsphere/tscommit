@@ -1,6 +1,8 @@
-// Copyright (c) 2026 thorsphere.
-// All Rights Reserved. Use is governed by the Functional Source License v1.1
-// (FSL-1.1-ALv2) that can be found in the LICENSE file.
+// Required Notice: Copyright (c) 2026 thorsphere (https://thorsphere.com)
+//
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Use is governed by the PolyForm Noncommercial License 1.0.0 that can be
+// found in the LICENSE.md file. Any use not permitted by the license requires a separate license.
 
 package git
 
@@ -19,4 +21,14 @@ func SetExecGit(fn func(ctx context.Context, stdout, stderr io.Writer, args ...s
 	execGit = fn
 	// Return a function to restore the previous git execution seam.
 	return func() { execGit = prev }
+}
+
+// SetLogCommitOutput swaps the commit summary logger and returns a restore function.
+func SetLogCommitOutput(fn func(string)) func() {
+	// Save the current commit summary logger.
+	prev := logCommitOutput
+	// Set the test logger.
+	logCommitOutput = fn
+	// Return a function to restore the previous logger.
+	return func() { logCommitOutput = prev }
 }
