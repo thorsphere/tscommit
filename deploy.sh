@@ -15,6 +15,28 @@ set -euo pipefail
 : "${RUNTIME_SERVICE_ACCOUNT:?Must set RUNTIME_SERVICE_ACCOUNT}"
 : "${CLOUD_RUN_ACCESS:?Must set CLOUD_RUN_ACCESS to public or private}"
 
+# Default to the API for existing callers. Keep API secrets out of frontend deployments.
+if (( $# > 1 )); then
+  printf 'Usage: %s [srv|web]\n' "$0" >&2
+  exit 1
+fi
+component="${1:-srv}"
+case "$component" in
+  srv)
+    health_path=/commit/healthz
+    runtime_flags=(--update-secrets 'API_TOKEN=tscommit_api_token:latest,OPENROUTER_API_KEY=tscommit_openrouter_api_key:latest')
+    ;;
+  web)
+    : "${TSCOMMIT_SERVICE_URL:?Must set TSCOMMIT_SERVICE_URL to the API service URL}"
+    health_path=/healthz
+    runtime_flags=(--update-env-vars "TSCOMMIT_SERVICE_URL=$TSCOMMIT_SERVICE_URL" --clear-secrets)
+    ;;
+  *)
+    printf 'Usage: %s [srv|web]\n' "$0" >&2
+    exit 1
+    ;;
+esac
+
 # Require an explicit access mode; private also removes any public invoker grant.
 case "$CLOUD_RUN_ACCESS" in
   public) access_flags=(--no-invoker-iam-check) ;;
@@ -34,27 +56,35 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 
 printf 'Deploying %s in %s (%s), access: %s...\n' "$SERVICE_NAME" "$REGION" "$PROJECT_ID" "$CLOUD_RUN_ACCESS"
 
-# Build the server package, attach Secret Manager references, and apply the selected access mode.
+# Build the selected package and apply its runtime settings and access mode.
 gcloud run deploy "$SERVICE_NAME" \
   --project "$PROJECT_ID" \
   --region "$REGION" \
   --source . \
-  --set-build-env-vars 'GOOGLE_BUILDABLE=./cmd/srv' \
+  --set-build-env-vars "GOOGLE_BUILDABLE=./cmd/$component" \
   --service-account "$RUNTIME_SERVICE_ACCOUNT" \
   --timeout 300s \
   --image "$image_uri" \
   "${access_flags[@]}" \
-  --update-secrets 'API_TOKEN=tscommit_api_token:latest,OPENROUTER_API_KEY=tscommit_openrouter_api_key:latest' \
+  "${runtime_flags[@]}" \
   --quiet
 
-# Verify public access without a Google identity token or application token.
-if [[ "$CLOUD_RUN_ACCESS" == public ]]; then
+# Resolve the URL for public probes and for the workflow's frontend deployment.
+if [[ "$CLOUD_RUN_ACCESS" == public || ( "$component" == srv && -n "${GITHUB_OUTPUT:-}" ) ]]; then
   service_url=$(gcloud run services describe "$SERVICE_NAME" \
     --project "$PROJECT_ID" \
     --region "$REGION" \
     --format='value(status.url)')
   : "${service_url:?Deployment completed, but Cloud Run did not return a service URL}"
-  health_url="${service_url%/}/commit/healthz"
+  if [[ "$service_url" == *$'\n'* || "$service_url" == *$'\r'* ]]; then
+    printf 'Unexpected multiline service URL returned by Cloud Run.\n' >&2
+    exit 1
+  fi
+fi
+
+# Verify public access without a Google identity token or application token.
+if [[ "$CLOUD_RUN_ACCESS" == public ]]; then
+  health_url="${service_url%/}$health_path"
 
   # Retry transient errors, including IAM propagation, but require HTTP 200.
   if ! status=$(curl --disable --silent --show-error --fail --output /dev/null \
@@ -65,4 +95,9 @@ if [[ "$CLOUD_RUN_ACCESS" == public ]]; then
     exit 1
   fi
   printf 'Public health check passed: %s (HTTP 200)\n' "$health_url"
+fi
+
+# Pass the API URL to the frontend only after the API deploy and any probe succeed.
+if [[ "$component" == srv && -n "${GITHUB_OUTPUT:-}" ]]; then
+  printf 'service_url=%s\n' "$service_url" >> "$GITHUB_OUTPUT"
 fi
