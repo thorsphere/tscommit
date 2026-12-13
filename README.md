@@ -231,7 +231,7 @@ To allow clients to connect without a Google identity token, set
 The workflow passes it to `deploy.sh` for both services as `CLOUD_RUN_ACCESS`,
 which requires an explicit `public` or `private` value. Public deployments
 disable the Cloud Run Invoker IAM check and fail if the API's
-`/commit/healthz` or the frontend's `/healthz` does not return HTTP 200
+`/commit/healthz` or the frontend's `/web/healthz` does not return HTTP 200
 without credentials. Ingress must allow requests from the GitHub runner.
 `POST /commit/generate` still requires the application's `API_TOKEN`.
 The CLI and frontend forward only the application token, not a Cloud Run IAM
@@ -252,10 +252,11 @@ region, and deployer identity. Set `GOOGLE_ARTIFACT_REPOSITORY` to share one
 Artifact Registry repository; otherwise, each deployment uses a repository
 named after its service, so provision both repositories.
 
-Open the frontend service URL, not the API URL. The frontend's `/healthz`
-probe does not contact the API. Use `public` for browser-based generation:
-with `private`, the frontend does not send the Google identity token that
-Cloud Run would require on the API request.
+Open the frontend service URL, not the API URL. The frontend's `/web/healthz`
+probe does not contact the API. Use this path on Cloud Run because Google's
+frontend can intercept the bare `/healthz` path. Use `public` for
+browser-based generation: with `private`, the frontend does not send the
+Google identity token that Cloud Run would require on the API request.
 
 ---
 
