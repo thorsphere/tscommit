@@ -126,7 +126,7 @@ func TestRunContext(t *testing.T) {
 				// Request frontend health through the initialized router.
 				w := httptest.NewRecorder()
 				// Serve the probe in memory.
-				handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+				handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/web/healthz", nil))
 				// Verify the listener would serve the frontend.
 				if w.Code != http.StatusOK {
 					// Report the unexpected probe result.
