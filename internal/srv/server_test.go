@@ -145,6 +145,7 @@ func TestCommitServerRoutes(t *testing.T) {
 		{name: "health HEAD", method: http.MethodHead, path: health, wantStatus: 200, checkBody: true},
 		{name: "health method rejected", method: http.MethodPost, path: health, wantStatus: 405, wantAllow: "GET, HEAD"},
 		{name: "unknown route", method: http.MethodGet, path: "/other", wantStatus: 404},
+		{name: "frontend root is not served by the API", method: http.MethodGet, path: "/", wantStatus: 404},
 		{name: "authentication before method check", method: http.MethodGet, path: generate, wantStatus: 401, wantAuth: "Bearer"},
 		{name: "incorrect token", method: http.MethodPost, path: generate, auth: []string{"Bearer wrong"}, body: validBody, wantStatus: 401, wantAuth: "Bearer"},
 		{name: "multiple credentials", method: http.MethodPost, path: generate, auth: []string{bearer, bearer}, body: validBody, wantStatus: 401, wantAuth: "Bearer"},
