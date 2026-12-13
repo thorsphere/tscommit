@@ -9,14 +9,16 @@ This repository is developed using AI-assisted engineering with strict human ove
   component-agnostic library; all binaries live under `cmd/`.
 - **Layout:** Component-specific logic lives in `internal/` packages; binaries
   under `cmd/` are thin entry points. Current mapping: `cmd/srv` (Cloud Run
-  service) → `internal/srv` (HTTP server); `cmd/cli` (CLI helper) →
+  API) → `internal/srv` (HTTP server); `cmd/web` (Cloud Run frontend) →
+  `internal/web` (browser UI and API forwarding); `cmd/cli` (CLI helper) →
   `internal/cli` (interactive workflow) + `internal/git` (git subprocess
-  layer). The root package stays component-agnostic.
+  layer); `internal/api` holds the HTTP contract shared by `internal/srv`,
+  `internal/web`, and `internal/cli`. The root package stays component-agnostic.
 - **Evolution:** Packages in this organization typically end up as a Google
   Cloud Run microservice, sometimes accompanied by a CLI helper that calls
   the service over its API.
 - **Frameworks:** Pure Go standard library and thorsphere packages (keep dependencies to an absolute minimum).
-- **Configuration:** Strictly twelve-factor app principles via environment variables (`os.Getenv`).
+- **Configuration:** Strictly twelve-factor app principles via environment variables (`os.Getenv` / `lpsrv.RequireEnv`).
 
 ## 🤖 AI Agent Instructions
 When generating code, refactoring, or planning tasks, you MUST adhere to these technical constraints:
@@ -28,13 +30,21 @@ differ, and rules for one MUST NOT be applied to the other. One `main` package p
 
 **a) Cloud Run service**
 - **Port Binding:** The HTTP server MUST read and bind to the `$PORT` environment variable.
-- **Health Checks:** The server MUST answer HTTP requests on `$PORT` (Cloud Run container health checks).
+- **Health Checks:** The server MUST answer HTTP requests on `$PORT` (Cloud Run
+  container health checks: `/commit/healthz` for `cmd/srv`, `/healthz` for
+  `cmd/web`; `deploy.sh` probes these paths).
 - **Statelessness:** No local file persistence. All state is per-request or
   delegated to managed GCP services.
 - **Graceful Shutdown:** On SIGTERM (instance shutdown), stop accepting new
   requests and drain in-flight work before exiting.
-- **Secrets:** Third-party API keys (e.g. `SERVICE_API_KEY`) are injected
-  via environment variables and MUST remain server-side.
+- **Secrets:** Third-party API keys (e.g. `OPENROUTER_API_KEY`) and the
+  application bearer token (`API_TOKEN`) are injected via environment variables
+  and MUST remain server-side on `cmd/srv`. The web frontend (`cmd/web`) must
+  not require provider credentials or its own copy of `API_TOKEN`; it forwards
+  the user's token to the API and never persists it in browser storage.
+- **Web assets:** `internal/web` serves static HTML/CSS/JS embedded via
+  `//go:embed` with a strict same-origin CSP and no external frontend build
+  toolchain.
 
 **b) CLI helper**
 - **Interactive:** Runs on a developer machine with a TTY, opens `$EDITOR` for user-edited input, and shells out to local binaries when the workflow requires it (e.g. `git`).
@@ -42,24 +52,29 @@ differ, and rules for one MUST NOT be applied to the other. One `main` package p
   outbound API calls only.
 - **Statelessness:** No config files, caches, or local persistence;
   configuration comes exclusively from environment variables.
-- **Service client:** Once the Cloud Run service exists, the CLI calls it
-  over its HTTP API instead of talking to third-party APIs directly.
+- **Service client:** The CLI calls the Cloud Run API over HTTPS
+  (`TSCOMMIT_SERVICE_URL` and `TSCOMMIT_API_TOKEN`) instead of talking to
+  third-party AI providers directly.
 
 **c) Shared library (root package)**
 - Must stay component-agnostic: no component-specific behavior, no HTTP
   server wiring, no interactive CLI (prompting, editor handling), no git
   subprocess execution, and no `main` imports. HTTP wiring lives in
-  `internal/srv`, the interactive workflow in `internal/cli`, and git
+  `internal/srv` and `internal/web`, the shared HTTP contract in
+  `internal/api`, the interactive workflow in `internal/cli`, and git
   execution in `internal/git`, not in the root package.
 
 ### 2. Quality & Hardening Standards
-- **Testing:** Every new feature or package function requires table-driven Unit Tests. Target >85% coverage.
-Error-presence assertions use tserr.NilFailed/NilExpected/Empty; value mismatches use tserr.EqualStr for strings and plain t.Errorf for composite values. The side-effecting seam implementations (the real process execution,
-real HTTP round-trip) are excluded from the coverage target: they are
-never run by unit tests, so their statements cannot be covered.
+- **Testing:** Every new feature or package function requires table-driven Unit
+  Tests. Target >85% coverage. Error-presence assertions use
+  `tserr.NilFailed`/`tserr.NilExpected`/`tserr.Empty`; value mismatches use
+  `tserr.EqualStr` for strings and plain `t.Errorf` for composite values. The
+  side-effecting seam implementations (the real process execution, real HTTP
+  round-trip) are excluded from the coverage target: they are never run by unit
+  tests, so their statements cannot be covered.
 - **Error Handling:** Explicit, idiomatic Go error handling. Do not panic. Wrap errors contextually where appropriate. Use the `tserr` package for error handling.
 - **Code Formatting:** Use `gofmt` to format Go code.
-- **Logging:** Service components: structured JSON logging to stdout (GCP Cloud Logging compatible) via tslog. CLI: human-readable output; tslog for diagnostics.
+- **Logging:** Service components: structured JSON logging to stdout (GCP Cloud Logging compatible) via `tslog`. CLI: human-readable output; `tslog` for diagnostics.
 
 ### 3. Coding Style (match the existing codebase exactly)
 - **File header:** Start every `.go` file with the thorsphere copyright notice
@@ -112,7 +127,7 @@ never run by unit tests, so their statements cannot be covered.
   `tscommit.SetCompleteChat`).
 
 ### 4. Commands
-- Build: `go build ./...` — Test: `go test ./...` — Vet: `go vet ./...`
+- Build: `go build ./...` — Test: `go test ./...` — Coverage: `go test -cover ./...` — Vet: `go vet ./...`
 - Format check: `gofmt -l .` (must output nothing)
 - Toolchain: latest Go toolchain (per `go.mod`)
 
@@ -120,15 +135,15 @@ never run by unit tests, so their statements cannot be covered.
 - Prefer compatibility for exported signatures and observable behavior. In AI-assisted reviews, recommend intentional breaking changes when the benefit justifies the migration cost. Clearly label each as a breaking change in the review response, explain why it is worth making, and state what consumers must do to migrate.
 - Update affected definitions, tests, fixtures, Go documentation, and
   [README examples](README.md) together.
-- Commits in this repository follow strict Conventional Commits:
-  `<type>(<scope>)[!]: <imperative description>` with a header ≤72 characters,
-  a body wrapped at 72 characters explaining WHAT and WHY, and a
-  `BREAKING CHANGE:` footer when consumers must adapt.
-- **Scope is mandatory:** Every commit header MUST include a parenthesized
-  scope — never omit `(<scope>)`.
 - When a format or contract is defined in multiple coupled places, a change MUST be
   applied to all of them in the same commit, never one side alone.
-- Description at least 3 characters.
+- Commits in this repository follow strict Conventional Commits:
+  `<type>(<scope>)[!]: <imperative description>` with a header ≤72 characters,
+  description at least 3 characters with no trailing period, a body wrapped at
+  72 characters explaining WHAT and WHY, and a `BREAKING CHANGE:` footer when
+  consumers must adapt.
+- **Scope is mandatory:** Every commit header MUST include a parenthesized
+  scope — never omit `(<scope>)`.
 
 ### 6. Deliberate Design Decisions — do NOT "fix" these
 - User-edited commit messages are intentionally NOT re-validated; after the
@@ -145,4 +160,4 @@ never run by unit tests, so their statements cannot be covered.
 ---
 
 ## 🛠️ Human Review & Hardening Process
-*Every line of code generated by AI agents undergoes a mandatory human review, hardening loop, and optimization pass before being submitted to the repository. The review loop applies to the internal AI-assisted process; external contribution policy is governed by CONTRIBUTING.md*
+*Every line of code generated by AI agents undergoes a mandatory human review, hardening loop, and optimization pass before being submitted to the repository. The review loop applies to the internal AI-assisted process; external contribution policy is governed by [CONTRIBUTING.md](CONTRIBUTING.md).*
