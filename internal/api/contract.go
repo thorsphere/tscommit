@@ -4,7 +4,7 @@
 // Use is governed by the PolyForm Noncommercial License 1.0.0 that can be
 // found in the LICENSE.md file. Any use not permitted by the license requires a separate license.
 
-// Package api defines the generation contract shared by the service and CLI.
+// Package api defines the generation contract shared by the API, CLI, and web frontend.
 package api
 
 // Generation endpoint and request size limit.
