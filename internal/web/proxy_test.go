@@ -1,0 +1,235 @@
+// Required Notice: Copyright (c) 2026 thorsphere (https://thorsphere.com)
+//
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Use is governed by the PolyForm Noncommercial License 1.0.0 that can be
+// found in the LICENSE.md file. Any use not permitted by the license requires a separate license.
+
+package web_test
+
+// Import packages
+import (
+	"context"           // Import the context package for testing cancellation propagation.
+	"errors"            // Import the errors package to simulate network and I/O failures.
+	"fmt"               // Import the fmt package to wrap deadline errors.
+	"io"                // Import the io package for request reads and fake response bodies.
+	"net/http"          // Import the net/http package for request and response types.
+	"net/http/httptest" // Import the net/http/httptest package for in-process requests.
+	"strings"           // Import the strings package for body fixtures and leak checks.
+	"testing"           // Import the testing package for table-driven tests.
+
+	"github.com/thorsphere/tscommit/internal/api" // Import the api package for the upstream route and size limit.
+	"github.com/thorsphere/tscommit/internal/web" // Import the web package and its HTTP seam.
+	"github.com/thorsphere/tserr"                 // Import the tserr package for error assertions.
+)
+
+// errReadCloser is an io.ReadCloser that returns scripted read and close errors
+// for exercising request/response I/O failure paths.
+type errReadCloser struct {
+	r        io.Reader // The underlying reader used when readErr is nil.
+	readErr  error     // The error returned by Read when non-nil.
+	closeErr error     // The error returned by Close when non-nil.
+}
+
+// Read delegates to r or returns readErr if configured.
+func (e *errReadCloser) Read(p []byte) (int, error) {
+	// Return the scripted read error when present.
+	if e.readErr != nil {
+		// Report zero bytes read and the configured error.
+		return 0, e.readErr
+	}
+	// Delegate to the underlying reader.
+	return e.r.Read(p)
+}
+
+// Close returns closeErr.
+func (e *errReadCloser) Close() error {
+	// Return the scripted close error (or nil).
+	return e.closeErr
+}
+
+// TestProxyGeneration verifies the HTTP boundary between the frontend and API.
+func TestProxyGeneration(t *testing.T) {
+	// Create a frontend with a fixed upstream host.
+	handler, err := web.NewHandler("https://upstream.example/")
+	// Refuse to proceed if construction failed.
+	if err != nil {
+		// Report the unexpected failure.
+		t.Fatal(tserr.NilExpected(&tserr.NilExpectedArgs{Op: "NewHandler", Err: err}))
+	}
+	// Define the default input and the expected complete API response.
+	const (
+		body  = `{"diff":" diff --git a/x b/x\n"}`                                       // The encoded input, with significant diff whitespace.
+		valid = `{"Envelope":{"findings":["feat(web): add frontend"],"confidence":0.9}}` // The API's success shape.
+	)
+	// Cover input validation, successful forwarding, and upstream failures.
+	cases := []struct {
+		name       string   // The scenario name.
+		auth       []string // Custom authorization values; nil uses the default.
+		media      string   // A custom request content type, or empty for JSON.
+		body       string   // A custom request body, or empty for the default body.
+		reqReadErr error    // A simulated error reading the incoming request body.
+		upStatus   int      // The upstream status, or zero when no response is needed.
+		upBody     string   // The response body from the API.
+		upReadErr  error    // A simulated error reading the upstream response body.
+		upCloseErr error    // A simulated error closing the upstream response body.
+		upErr      error    // The transport error to simulate when non-nil.
+		wantStatus int      // The expected frontend status.
+	}{
+		{name: "success", upStatus: 200, upBody: valid, wantStatus: 200},
+		{name: "exact limit", body: strings.Repeat(" ", api.MaxBodyBytes-len(body)) + body, upStatus: 200, upBody: valid, wantStatus: 200},
+		{name: "missing token", auth: []string{}, wantStatus: 401},
+		{name: "duplicate token", auth: []string{"Bearer test-token", "Bearer test-token"}, wantStatus: 401},
+		{name: "invalid scheme", auth: []string{"Basic test-token"}, wantStatus: 401},
+		{name: "missing scheme separator", auth: []string{"Bearer"}, wantStatus: 401},
+		{name: "invalid token syntax", auth: []string{"Bearer two words"}, wantStatus: 401},
+		{name: "unsupported media type", media: "text/plain", wantStatus: 415},
+		{name: "malformed media type", media: "application/json; ;", wantStatus: 415},
+		{name: "over limit", body: strings.Repeat(" ", api.MaxBodyBytes-len(body)+1) + body, wantStatus: 413},
+		{name: "request body read error", reqReadErr: errors.New("connection reset"), wantStatus: 400},
+		{name: "API validates JSON", body: `{`, upStatus: 400, upBody: "private API error", wantStatus: 400},
+		{name: "upstream authentication failure", upStatus: 401, upBody: "private API error", wantStatus: 401},
+		{name: "upstream payload too large", upStatus: 413, upBody: "private API error", wantStatus: 413},
+		{name: "upstream rate limited", upStatus: 429, upBody: "private API error", wantStatus: 429},
+		{name: "upstream internal error", upStatus: 500, upBody: "private API error", wantStatus: 500},
+		{name: "upstream gateway timeout", upStatus: 504, upBody: "private API error", wantStatus: 504},
+		{name: "redirect rejected", upStatus: 307, upBody: "private API error", wantStatus: 502},
+		{name: "network failure", upErr: errors.New("private API error"), wantStatus: 502},
+		{name: "timeout", upErr: context.DeadlineExceeded, wantStatus: 504},
+		{name: "wrapped timeout", upErr: fmt.Errorf("upstream call: %w", context.DeadlineExceeded), wantStatus: 504},
+		{name: "upstream body read error", upStatus: 200, upReadErr: errors.New("private API error"), wantStatus: 502},
+		{name: "upstream body read timeout", upStatus: 200, upReadErr: context.DeadlineExceeded, wantStatus: 504},
+		{name: "upstream body close error", upStatus: 200, upBody: valid, upCloseErr: errors.New("close failed"), wantStatus: 200},
+		{name: "oversized response", upStatus: 200, upBody: strings.Repeat(" ", (128<<10)+1), wantStatus: 502},
+		{name: "malformed response", upStatus: 200, upBody: "private API error", wantStatus: 502},
+		{name: "missing message", upStatus: 200, upBody: `{}`, wantStatus: 502},
+		{name: "blank message", upStatus: 200, upBody: `{"Envelope":{"findings":["   "]}}`, wantStatus: 502},
+		{name: "multiple messages", upStatus: 200, upBody: `{"Envelope":{"findings":["feat(a): one","feat(b): two"]}}`, wantStatus: 502},
+		{name: "truncated result", upStatus: 200, upBody: `{"Truncated":true,"Envelope":{"findings":["incomplete"]}}`, wantStatus: 502},
+	}
+	// Execute cases serially because they share the request seam.
+	for _, tc := range cases {
+		// Run the request and inspect both sides of the boundary.
+		t.Run(tc.name, func(t *testing.T) {
+			// Default to a valid input body unless a case specifies another.
+			input := body
+			// Apply the case override if one was supplied.
+			if tc.body != "" {
+				// Keep the test input unchanged for outbound comparison.
+				input = tc.body
+			}
+			// Build a request with a query that must not be forwarded.
+			r := httptest.NewRequest(http.MethodPost, api.GeneratePath+"?target=https://other.example", strings.NewReader(input))
+			// Replace the request body when simulating an incoming read error.
+			if tc.reqReadErr != nil {
+				// Inject the failing reader on the request.
+				r.Body = &errReadCloser{readErr: tc.reqReadErr}
+			}
+			// Use a media type parameter to exercise proper MIME parsing.
+			r.Header.Set("Content-Type", "application/json; charset=utf-8")
+			// Override the content type for media rejection cases.
+			if tc.media != "" {
+				// Set the custom content type.
+				r.Header.Set("Content-Type", tc.media)
+			}
+			// Include another sensitive header that must not be forwarded.
+			r.Header.Set("Cookie", "session=local")
+			// Use a valid case-insensitive bearer scheme by default.
+			auth := tc.auth
+			// Check whether the case supplied its own authorization values.
+			if auth == nil {
+				// Apply the default with extra separator spacing.
+				auth = []string{"bearer  test-token"}
+			}
+			// Apply all case-provided authorization values.
+			for _, value := range auth {
+				// Add one header entry.
+				r.Header.Add("Authorization", value)
+			}
+			// Count outbound calls to verify local rejection.
+			calls := 0
+			// Replace network execution with a scripted result.
+			t.Cleanup(web.SetSendRequest(func(out *http.Request) (*http.Response, error) {
+				// Record the forwarding attempt.
+				calls++
+				// Verify the fixed destination and outbound header allowlist.
+				checkString(t, "URL", out.URL.String(), "https://upstream.example"+api.GeneratePath)
+				// Confirm the method is unchanged.
+				checkString(t, "method", out.Method, http.MethodPost)
+				// Confirm the original credential reaches the API.
+				checkString(t, "Authorization", out.Header.Get("Authorization"), "Bearer test-token")
+				// Confirm unrelated browser headers were dropped.
+				checkString(t, "Cookie", out.Header.Get("Cookie"), "")
+				// Confirm the upstream receives JSON media type.
+				checkString(t, "Content-Type", out.Header.Get("Content-Type"), "application/json")
+				// Confirm the upstream receives JSON accept header.
+				checkString(t, "Accept", out.Header.Get("Accept"), "application/json")
+				// Verify that disconnects cancel upstream work.
+				if out.Context() != r.Context() {
+					// Report a disconnected request context.
+					t.Error("proxy did not preserve the incoming context")
+				}
+				// Read the forwarded body to verify byte-for-byte preservation.
+				got, err := io.ReadAll(out.Body)
+				// Require a readable request body.
+				if err != nil {
+					// Report an unexpected read failure.
+					t.Fatal(tserr.NilExpected(&tserr.NilExpectedArgs{Op: "read outbound request", Err: err}))
+				}
+				// Confirm whitespace and JSON escaping are unchanged.
+				checkString(t, "body", string(got), input)
+				// Simulate a transport failure when specified.
+				if tc.upErr != nil {
+					// Return the scripted failure.
+					return nil, tc.upErr
+				}
+				// Wrap the response body to support scripted read and close errors.
+				resBody := &errReadCloser{
+					r:        strings.NewReader(tc.upBody),
+					readErr:  tc.upReadErr,
+					closeErr: tc.upCloseErr,
+				}
+				// Return the scripted upstream response with headers that must remain private.
+				return &http.Response{StatusCode: tc.upStatus, Body: resBody, Header: http.Header{"Location": {"https://other.example"}, "Set-Cookie": {"upstream=private"}}}, nil
+			}))
+			// Dispatch the browser request through the frontend's router.
+			w := httptest.NewRecorder()
+			// Capture the response without a network listener.
+			handler.ServeHTTP(w, r)
+			// Verify the status returned to the browser.
+			if w.Code != tc.wantStatus {
+				// Report the status mismatch.
+				t.Errorf("status = %d, want %d", w.Code, tc.wantStatus)
+			}
+			// Verify that valid requests make one call and rejected requests make none.
+			if (tc.upStatus == 0 && tc.upErr == nil && calls != 0) || ((tc.upStatus != 0 || tc.upErr != nil) && calls != 1) {
+				// Report an unexpected number of forwarded requests.
+				t.Errorf("upstream calls = %d", calls)
+			}
+			// Check that responses are not cached or influenced by unexpected upstream headers.
+			checkString(t, "Cache-Control", w.Header().Get("Cache-Control"), "no-store")
+			// Check that MIME sniffing is disabled on all proxy responses.
+			checkString(t, "X-Content-Type-Options", w.Header().Get("X-Content-Type-Options"), "nosniff")
+			// Check that Referer headers are suppressed on all proxy responses.
+			checkString(t, "Referrer-Policy", w.Header().Get("Referrer-Policy"), "no-referrer")
+			// Confirm redirects are not passed back to the browser.
+			checkString(t, "Location", w.Header().Get("Location"), "")
+			// Confirm cookies cannot be installed by the upstream.
+			checkString(t, "Set-Cookie", w.Header().Get("Set-Cookie"), "")
+			// Require a challenge on all authentication failures.
+			if tc.wantStatus == http.StatusUnauthorized {
+				// Check the frontend's own challenge.
+				checkString(t, "WWW-Authenticate", w.Header().Get("WWW-Authenticate"), "Bearer")
+			}
+			// Verify that complete messages retain the browser's expected JSON shape.
+			if tc.wantStatus == http.StatusOK && !strings.Contains(w.Body.String(), `"findings":["feat(web): add frontend"]`) {
+				// Report the missing message.
+				t.Error(tserr.Empty("commit message"))
+			}
+			// Reject leaks in client-visible error bodies.
+			if strings.Contains(w.Body.String(), "private API error") {
+				// Report that upstream diagnostics were not sanitized.
+				t.Error("response contains private upstream diagnostics")
+			}
+		})
+	}
+}
