@@ -140,9 +140,12 @@ Apply this commit? [Y/e/r/n] (Y=commit, e=edit, r=regenerate, n=cancel):
 Open `/` on the running web frontend in your browser. Enter the API's
 application bearer token (`API_TOKEN`, the same value the CLI uses as
 `TSCOMMIT_API_TOKEN`) and paste the output of `git diff --staged -W`.
-Review the generated message and copy it into your Git workflow; the
-browser does not create a commit. If the encoded request exceeds 128 KiB,
-send a smaller diff.
+The result shows a color-coded model confidence bar with a percentage and
+a text label (Very low, Low, Moderate, or High). The score reflects how
+clearly the diff conveys intent, not whether the message is correct.
+Review the message before copying it into your Git workflow; the browser
+does not create a commit. If the encoded request exceeds 128 KiB, send a
+smaller diff.
 
 The browser calls `POST /commit/generate` on `cmd/web`. The frontend
 forwards the request and bearer token to the same path on the separately
