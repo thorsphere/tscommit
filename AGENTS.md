@@ -31,7 +31,7 @@ differ, and rules for one MUST NOT be applied to the other. One `main` package p
 **a) Cloud Run service**
 - **Port Binding:** The HTTP server MUST read and bind to the `$PORT` environment variable.
 - **Health Checks:** The server MUST answer HTTP requests on `$PORT` (Cloud Run
-  container health checks: `/commit/healthz` for `cmd/srv`, `/healthz` for
+  container health checks: `/commit/healthz` for `cmd/srv`, `/web/healthz` for
   `cmd/web`; `deploy.sh` probes these paths).
 - **Statelessness:** No local file persistence. All state is per-request or
   delegated to managed GCP services.
