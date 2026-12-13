@@ -28,7 +28,8 @@ case "$component" in
     ;;
   web)
     : "${TSCOMMIT_SERVICE_URL:?Must set TSCOMMIT_SERVICE_URL to the API service URL}"
-    health_path=/healthz
+    # Google's frontend can intercept the bare /healthz path on run.app.
+    health_path=/web/healthz
     runtime_flags=(--update-env-vars "TSCOMMIT_SERVICE_URL=$TSCOMMIT_SERVICE_URL" --clear-secrets)
     ;;
   *)
