@@ -23,7 +23,7 @@ import (
 
 // Frontend health route, environment variable, and request budgets.
 const (
-	healthPath     = "/healthz"                                    // The frontend liveness endpoint.
+	healthPath     = "/web/healthz"                                // The frontend liveness endpoint on Cloud Run.
 	serviceURLEnv  = "TSCOMMIT_SERVICE_URL"                        // The environment variable for the API origin.
 	upstreamTime   = tscommit.MaxGenerateDuration + 30*time.Second // The outbound deadline, above the API request budget.
 	requestTimeout = upstreamTime + 10*time.Second                 // The frontend budget, including forwarding overhead.
