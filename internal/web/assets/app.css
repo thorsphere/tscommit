@@ -1,0 +1,47 @@
+:root {
+  color-scheme: light dark;
+  --background: #eff4fa;
+  --panel: #fff;
+  --ink: #142238;
+  --muted: #465974;
+  --border: #7689a3;
+  --accent: #1748b3;
+  --accent-ink: #fff;
+  font: 100%/1.55 system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0f1827;
+    --panel: #172336;
+    --ink: #eff5ff;
+    --muted: #b6c6de;
+    --border: #6b819e;
+    --accent: #a8c6ff;
+    --accent-ink: #10203e;
+  }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--background); color: var(--ink); }
+main { width: min(100% - 2rem, 47rem); margin: clamp(2rem, 7vw, 5rem) auto; }
+header { margin-bottom: 1.75rem; }
+.eyebrow { margin: 0; color: var(--accent); font: 700 .8rem ui-monospace, monospace; letter-spacing: .1em; text-transform: uppercase; }
+h1 { font-size: clamp(2rem, 6vw, 3.25rem); line-height: 1.1; letter-spacing: -.04em; margin: .45rem 0; }
+.intro { margin: 0; }
+.intro, .hint { color: var(--muted); }
+.panel { margin-top: 1rem; padding: clamp(1rem, 4vw, 1.5rem); background: var(--panel); border: 1px solid var(--border); border-radius: 1rem; }
+label { display: block; font-weight: 700; }
+.hint { margin: .25rem 0 .65rem; font-size: .9rem; }
+input, textarea, button { font: inherit; border: 1px solid var(--border); border-radius: .5rem; }
+input, textarea, pre { width: 100%; margin: 0 0 1rem; padding: .75rem; background: var(--background); color: var(--ink); }
+textarea, pre, code { font-family: ui-monospace, monospace; }
+textarea { display: block; min-height: 13rem; resize: vertical; }
+button { padding: .65rem 1rem; border-color: var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 700; cursor: pointer; }
+button:not(:disabled):hover { opacity: .9; }
+button:disabled { opacity: .65; cursor: default; }
+.secondary { border-color: var(--border); background: transparent; color: var(--accent); }
+.result-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+h2 { margin: 0; font-size: 1.2rem; }
+pre { margin: .75rem 0 0; border: 1px solid var(--border); border-radius: .5rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
