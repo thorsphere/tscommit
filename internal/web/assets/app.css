@@ -7,6 +7,10 @@
   --border: #7689a3;
   --accent: #1748b3;
   --accent-ink: #fff;
+  --confidence-very-low: #b42318;
+  --confidence-low: #a74413;
+  --confidence-moderate: #826000;
+  --confidence-high: #147447;
   font: 100%/1.55 system-ui, sans-serif;
 }
 
@@ -19,6 +23,10 @@
     --border: #6b819e;
     --accent: #a8c6ff;
     --accent-ink: #10203e;
+    --confidence-very-low: #ffa198;
+    --confidence-low: #ffb27c;
+    --confidence-moderate: #ffd166;
+    --confidence-high: #73d9a5;
   }
 }
 
@@ -44,4 +52,14 @@ button:disabled { opacity: .65; cursor: default; }
 .result-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
 h2 { margin: 0; font-size: 1.2rem; }
 pre { margin: .75rem 0 0; border: 1px solid var(--border); border-radius: .5rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.confidence { margin-top: 1rem; }
+.confidence-heading { margin: 0; font-weight: 700; }
+.confidence meter { width: 100%; height: .8rem; margin: .4rem 0; }
+.confidence meter[data-tier="very-low"] { --meter-fill: var(--confidence-very-low); }
+.confidence meter[data-tier="low"] { --meter-fill: var(--confidence-low); }
+.confidence meter[data-tier="moderate"] { --meter-fill: var(--confidence-moderate); }
+.confidence meter[data-tier="high"] { --meter-fill: var(--confidence-high); }
+.confidence meter::-webkit-meter-bar { background: var(--background); border: 1px solid var(--border); border-radius: 1rem; }
+.confidence meter::-webkit-meter-optimum-value { background: var(--meter-fill); }
+.confidence meter::-moz-meter-bar { background: var(--meter-fill); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
