@@ -9,7 +9,8 @@
 
 ---
 
-Minimalist Go CLI tool for generating conventional git commit messages from staged diffs with AI.
+Generate conventional git commit messages from staged diffs with AI, via a
+Go library, Cloud Run API service, interactive CLI, or browser frontend.
 
 ---
 
@@ -18,7 +19,8 @@ via a configured AI provider. It is a component-agnostic library: the AI
 provider API key is read from the environment, and no state is persisted
 locally. The non-interactive generation core (`Generator`) is reusable by
 any service or workflow. The CLI calls the tscommit service and creates
-the commit locally, automatically or after user confirmation.
+the commit locally, automatically or after user confirmation. A separate web
+frontend provides a browser interface for generating and copying messages.
 
 ---
 
@@ -38,7 +40,7 @@ the commit locally, automatically or after user confirmation.
   JSON responses (`findings` and `confidence`) via
   `tsaiclient.Client.CompleteJSON`, scores confidence against a four-tier
   diff-clarity rubric (`0%`–`100%`) returned in `Envelope.Confidence` and
-  displayed in the interactive review prompt (omitted once edited), and
+  displayed in the CLI output (omitted once edited), and
   strips any stray markdown fences or wrapper quotes from the message.
 - **Completion metadata for metering**: `tsaiclient.JSONResult` reports the
   serving `Model` and `Usage` across all generation attempts, including
@@ -116,7 +118,7 @@ Below 75% confidence, you will see the generation summary and the generated
 message, and be asked what to do:
 
 ```sh
-Diff: 1420 chars | Model: google/gemini-3-flash-preview (n/a) | Tokens: 412 | Cost: $0.00031
+Diff: 1420 chars | Model: google/gemini-4-hydrogen (low) | Tokens: 412 | Cost: $0.00031
 
 feat(git): add staged-diff truncation
 
@@ -128,10 +130,41 @@ Confidence: 72%
 Apply this commit? [Y/e/r/n] (Y=commit, e=edit, r=regenerate, n=cancel):
 ```
 
-- commit: create the git commit with the shown message.
-- edit: open the message in $EDITOR; the edited text is used as-is (and the AI summary and confidence lines are omitted on re-prompt).
-- regenerate: ask the model for a fresh message and confidence score for the same diff.
-- cancel: abort without committing.
+- `Y` (`commit`): create the git commit with the shown message.
+- `e` (`edit`): open the message in `$EDITOR`; the edited text is used as-is (and the AI summary and confidence lines are omitted on re-prompt).
+- `r` (`regenerate`): ask the model for a fresh message and confidence score for the same diff.
+- `n` (`cancel`): abort without committing.
+
+### Browser frontend
+
+Open `/` on the running web frontend in your browser. Enter the API's
+application bearer token (`API_TOKEN`, the same value the CLI uses as
+`TSCOMMIT_API_TOKEN`) and paste the output of `git diff --staged -W`.
+Review the generated message and copy it into your Git workflow; the
+browser does not create a commit. If the encoded request exceeds 128 KiB,
+send a smaller diff.
+
+The browser calls `POST /commit/generate` on `cmd/web`. The frontend
+forwards the request and bearer token to the same path on the separately
+configured `cmd/srv` service, which authenticates the request and calls the
+configured AI provider. No CORS configuration is needed. The frontend doesn't
+store the token in browser storage or need the provider key. Use HTTPS
+remotely and remove secrets from the diff before submitting it. The page
+doesn't require the API token to load; Cloud Run access restrictions still
+apply.
+
+For local use, set `API_TOKEN` and `OPENROUTER_API_KEY` in the API terminal
+only, then start the API and frontend in separate terminals:
+
+```sh
+# API terminal
+PORT=8081 go run ./cmd/srv
+
+# Frontend terminal (no secrets required)
+PORT=8080 TSCOMMIT_SERVICE_URL=http://127.0.0.1:8081 go run ./cmd/web
+```
+
+Open <http://localhost:8080>.
 
 ### Confidence Score Rubric
 
@@ -154,16 +187,19 @@ files.
 
 | Variable | Required | Description |
 | :--- | :--- | :--- |
-| `TSCOMMIT_SERVICE_URL` | CLI | Base HTTPS URL of the deployed service (no path, query, or fragment). The CLI appends `/commit/generate`. |
+| `TSCOMMIT_SERVICE_URL` | CLI and frontend | Base HTTPS URL of the deployed API (no path, query, or fragment). Both append `/commit/generate`. The frontend also accepts loopback HTTP (`localhost`, `127.0.0.1`, `::1`) for local development. |
 | `TSCOMMIT_API_TOKEN` | CLI | Application bearer token. Use the same value as `API_TOKEN` on the deployed service. |
 | `API_TOKEN` | Service | Application bearer token accepted by the service. |
-| `OPENROUTER_API_KEY` | Service and direct library users | OpenRouter credential. Keep it out of the CLI environment. |
+| `OPENROUTER_API_KEY` | Service and direct library users | OpenRouter credential. Keep it out of the CLI and frontend environments. |
+| `PORT` | Service and frontend | TCP port bound by `cmd/srv` and `cmd/web` (provided by Cloud Run; set explicitly for local runs). |
 | `EDITOR` | no | Editor opened for the `edit` action (inherited from your shell/git setup). |
-| `TSCOMMIT_LOG_LEVEL` | CLI | Set to `info` to log Git's commit summary. By default, the CLI only logs warnings and above. |
+| `TSCOMMIT_LOG_LEVEL` | no (CLI) | Set to `info` to log Git's commit summary. By default, the CLI only logs warnings and above. |
 
-Generation defaults to a cap of 16,000 completion tokens, low reasoning
-effort, and a 2-minute provider request timeout. Temperature is unset, so
-the model or provider default applies.
+Generation defaults to model `google/gemini-4-hydrogen`, a cap of 16,000
+completion tokens, `low` reasoning effort, and a 2-minute per-attempt
+provider request timeout (`DefaultTimeout`; `MaxGenerateDuration` is 4
+minutes across up to 2 attempts). Temperature is unset, so the model or
+provider default applies.
 
 ### Generation response
 
@@ -192,13 +228,34 @@ Google Cloud Workload Identity Federation access to the production environment.
 
 To allow clients to connect without a Google identity token, set
 `GOOGLE_CLOUD_RUN_ACCESS=public` in the corresponding GitHub environment.
-The workflow passes it to `deploy.sh` as `CLOUD_RUN_ACCESS`, which requires
-an explicit `public` or `private` value. Public deployments disable the Cloud Run
-Invoker IAM check and fail if `/commit/healthz` does not return HTTP 200
+The workflow passes it to `deploy.sh` for both services as `CLOUD_RUN_ACCESS`,
+which requires an explicit `public` or `private` value. Public deployments
+disable the Cloud Run Invoker IAM check and fail if the API's
+`/commit/healthz` or the frontend's `/healthz` does not return HTTP 200
 without credentials. Ingress must allow requests from the GitHub runner.
 `POST /commit/generate` still requires the application's `API_TOKEN`.
-The CLI sends only this application token, not a Cloud Run IAM identity
-token, so it requires an endpoint reachable without a separate IAM check.
+The CLI and frontend forward only the application token, not a Cloud Run IAM
+identity token, so they require an API endpoint reachable without a separate
+Cloud Run Invoker IAM check. The API's application token remains required.
+
+#### Configure the frontend deployment
+
+In each GitHub environment, set `GOOGLE_SERVICE_NAME_WEB` to a Cloud Run
+service name distinct from `GOOGLE_SERVICE_NAME`. Set
+`GOOGLE_RUNTIME_SERVICE_ACCOUNT_WEB` to a separate runtime service account
+without Secret Manager access, and grant the deployer permission to act as it
+(`roles/iam.serviceAccountUser`). Only the API receives secret bindings.
+
+The workflow deploys `cmd/srv` first, then deploys `cmd/web` with the API's
+Cloud Run URL as `TSCOMMIT_SERVICE_URL`. Both services reuse the project,
+region, and deployer identity. Set `GOOGLE_ARTIFACT_REPOSITORY` to share one
+Artifact Registry repository; otherwise, each deployment uses a repository
+named after its service, so provision both repositories.
+
+Open the frontend service URL, not the API URL. The frontend's `/healthz`
+probe does not contact the API. Use `public` for browser-based generation:
+with `private`, the frontend does not send the Google identity token that
+Cloud Run would require on the API request.
 
 ---
 
@@ -207,9 +264,18 @@ token, so it requires an endpoint reachable without a separate IAM check.
 The root package exposes the non-interactive generation core as a library:
 
 ```go
-// Config carries the AI provider settings for commit message generation:
-// the model identifier and the reasoning effort level. The zero value is
-// not usable; construct instances with NewConfig.
+const (
+    // DefaultTimeout is the per-attempt AI provider request timeout.
+    DefaultTimeout = 2 * time.Minute
+    // MaxGenerateDuration is the worst-case wall-clock budget for a single
+    // Generate call across all retry attempts.
+    MaxGenerateDuration = maxGenAttempts * DefaultTimeout
+)
+
+// Config carries the AI provider settings used for commit message
+// generation. Each instance provides the model identifier and the reasoning
+// effort level forwarded to the AI provider. The zero value is not usable
+// directly; construct instances with NewConfig.
 type Config struct {
     model           string // The model identifier passed to the AI provider.
     reasoningEffort string // The reasoning effort level passed to the AI provider.
@@ -219,19 +285,24 @@ type Config struct {
 // default model identifier and the default reasoning effort level.
 func NewConfig() *Config
 
-// WithModel sets the model identifier, trimmed of surrounding whitespace,
-// and returns cfg.
+// WithModel sets the model identifier to model, trimmed of leading and
+// trailing whitespace, and returns cfg. It is a no-op returning nil when cfg
+// is nil.
 func (cfg *Config) WithModel(model string) *Config
 
-// WithReasoningEffort sets the reasoning effort level, trimmed of
-// surrounding whitespace, and returns cfg.
+// WithReasoningEffort sets the reasoning effort level to effort, trimmed of
+// leading and trailing whitespace, and returns cfg. An empty effort clears
+// the level so the provider default applies. It is a no-op returning nil
+// when cfg is nil.
 func (cfg *Config) WithReasoningEffort(effort string) *Config
 
-// Model returns the configured model identifier ("" when cfg is nil).
+// Model returns the configured model identifier, or an empty string when cfg
+// is nil.
 func (cfg *Config) Model() string
 
-// ReasoningEffort returns the configured reasoning effort level ("" when
-// cfg is nil).
+// ReasoningEffort returns the configured reasoning effort level, or an
+// empty string when cfg is nil. An empty level means the provider default
+// applies.
 func (cfg *Config) ReasoningEffort() string
 
 // NewGenerator returns a Generator configured with cfg and the environment
@@ -277,10 +348,10 @@ See the [Go Package Documentation](https://pkg.go.dev/github.com/thorsphere/tsco
 ## Known Limitations
 
 - The CLI truncates diffs beyond 100,000 runes or the service's 128 KiB JSON request limit. Hunks beyond the truncation marker are not described.
-- Non-interactive callers must bound diff size before calling `Generate` (e.g. reject oversized request bodies with `400 Bad Request` in a service handler); `Generate` does not truncate.
+- Non-interactive callers must bound diff size before calling `Generate` (for example, `cmd/srv` rejects request bodies over 128 KiB with `413 Payload Too Large`); `Generate` does not truncate.
 - Only staged changes are considered — unstaged or untracked work is invisible to the generator.
 - The CLI is interactive and expects a TTY for prompting and editing; it is not intended for unattended CI use.
-- Only the OpenRouter provider is supported, via tsaiclient.
+- Only the OpenRouter provider is supported, via `tsaiclient`.
 - Messages you edit yourself are intentionally not re-validated. Your text is authoritative.
 - AI-generated output quality and self-reported confidence scores depend on the underlying model; envelope/schema violations fail immediately, while message-format and truncation violations are retried once with feedback before failing.
 
