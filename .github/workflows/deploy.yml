@@ -22,6 +22,22 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Validate service configuration
+        env:
+          API_SERVICE: ${{ vars.GOOGLE_SERVICE_NAME }}
+          WEB_SERVICE: ${{ vars.GOOGLE_SERVICE_NAME_WEB }}
+          API_RUNTIME_ACCOUNT: ${{ vars.GOOGLE_RUNTIME_SERVICE_ACCOUNT }}
+          WEB_RUNTIME_ACCOUNT: ${{ vars.GOOGLE_RUNTIME_SERVICE_ACCOUNT_WEB }}
+        run: |
+          : "${API_SERVICE:?Must set GOOGLE_SERVICE_NAME}"
+          : "${WEB_SERVICE:?Must set GOOGLE_SERVICE_NAME_WEB}"
+          : "${API_RUNTIME_ACCOUNT:?Must set GOOGLE_RUNTIME_SERVICE_ACCOUNT}"
+          : "${WEB_RUNTIME_ACCOUNT:?Must set GOOGLE_RUNTIME_SERVICE_ACCOUNT_WEB}"
+          if [[ "$API_SERVICE" == "$WEB_SERVICE" || "${API_RUNTIME_ACCOUNT,,}" == "${WEB_RUNTIME_ACCOUNT,,}" ]]; then
+            echo 'The API and frontend must use distinct service names and runtime service accounts.' >&2
+            exit 1
+          fi
+
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v3
         with:
@@ -34,7 +50,8 @@ jobs:
         with:
           project_id: ${{ vars.GOOGLE_PROJECT_ID }}
 
-      - name: Deploy source to Cloud Run
+      - name: Deploy API to Cloud Run
+        id: api
         env:
           PROJECT_ID: ${{ vars.GOOGLE_PROJECT_ID }}
           REGION: ${{ vars.GOOGLE_REGION }}
@@ -42,6 +59,15 @@ jobs:
           ARTIFACT_REPOSITORY: ${{ vars.GOOGLE_ARTIFACT_REPOSITORY }}
           RUNTIME_SERVICE_ACCOUNT: ${{ vars.GOOGLE_RUNTIME_SERVICE_ACCOUNT }}
           CLOUD_RUN_ACCESS: ${{ vars.GOOGLE_CLOUD_RUN_ACCESS }}
-        run: |
-          chmod +x ./deploy.sh
-          ./deploy.sh
+        run: bash ./deploy.sh srv
+
+      - name: Deploy frontend to Cloud Run
+        env:
+          PROJECT_ID: ${{ vars.GOOGLE_PROJECT_ID }}
+          REGION: ${{ vars.GOOGLE_REGION }}
+          SERVICE_NAME: ${{ vars.GOOGLE_SERVICE_NAME_WEB }}
+          ARTIFACT_REPOSITORY: ${{ vars.GOOGLE_ARTIFACT_REPOSITORY }}
+          RUNTIME_SERVICE_ACCOUNT: ${{ vars.GOOGLE_RUNTIME_SERVICE_ACCOUNT_WEB }}
+          CLOUD_RUN_ACCESS: ${{ vars.GOOGLE_CLOUD_RUN_ACCESS }}
+          TSCOMMIT_SERVICE_URL: ${{ steps.api.outputs.service_url }}
+        run: bash ./deploy.sh web
