@@ -38,6 +38,10 @@ func checkString(t *testing.T, field, got, want string) {
 // TestNewCommitServer verifies that construction validates credentials before
 // serving requests and never returns a partially configured server.
 func TestNewCommitServer(t *testing.T) {
+	// Configure a model for service construction.
+	t.Setenv("MODEL", "open/for-5")
+	// Configure an explicit reasoning effort.
+	t.Setenv("REASONING_EFFORT", "low")
 	// Define valid and invalid service configurations.
 	cases := []struct {
 		name    string // The scenario name.
@@ -97,6 +101,10 @@ func TestNewCommitServer(t *testing.T) {
 // TestCommitServerRoutes verifies the public HTTP contract through the real
 // middleware and codecs, without a listener or provider call.
 func TestCommitServerRoutes(t *testing.T) {
+	// Configure the model used by the test server.
+	t.Setenv("MODEL", "openai/gpt-5")
+	// Configure the effort used by the test server.
+	t.Setenv("REASONING_EFFORT", "low")
 	// Configure the generator for construction without a real provider call.
 	t.Setenv("OPENROUTER_API_KEY", "sk-or-v1-test-key")
 	// Construct the handler with the test token.
@@ -247,6 +255,8 @@ func TestRunContext(t *testing.T) {
 		name        string // The scenario name.
 		token       string // The configured API_TOKEN value.
 		key         string // The configured provider API key.
+		setting     string // The model environment variable to override, if any.
+		value       string // The replacement value for setting.
 		nilContext  bool   // Whether to pass a nil context.
 		useRun      bool   // Whether to start with Run's background context.
 		wantRun     bool   // Whether startup should delegate to the lifecycle seam.
@@ -257,6 +267,10 @@ func TestRunContext(t *testing.T) {
 		{name: "missing token", wantErrText: "API_TOKEN"},
 		{name: "blank token", token: " \t", wantErrText: "API_TOKEN"},
 		{name: "invalid token", token: "two words", wantErrText: "RFC 6750"},
+		{name: "empty model", token: "swordfish", key: "sk-or-v1-test-key", setting: "MODEL", wantErrText: "MODEL"},
+		{name: "blank model", token: "swordfish", key: "sk-or-v1-test-key", setting: "MODEL", value: " \t", wantErrText: "MODEL"},
+		{name: "empty reasoning effort", token: "swordfish", key: "sk-or-v1-test-key", setting: "REASONING_EFFORT", wantErrText: "REASONING_EFFORT"},
+		{name: "blank reasoning effort", token: "swordfish", key: "sk-or-v1-test-key", setting: "REASONING_EFFORT", value: " \t", wantErrText: "REASONING_EFFORT"},
 		{name: "missing provider key", token: "swordfish", wantErrText: "new commit server"},
 		{name: "successful lifecycle", token: "swordfish", key: "sk-or-v1-test-key", wantRun: true},
 		{name: "background lifecycle error", token: "swordfish", key: "sk-or-v1-test-key", useRun: true, wantRun: true, runErr: lifecycleErr, wantErrText: "listener failed"},
@@ -269,6 +283,15 @@ func TestRunContext(t *testing.T) {
 			t.Setenv("API_TOKEN", tc.token)
 			// Install the provider credentials.
 			t.Setenv("OPENROUTER_API_KEY", tc.key)
+			// Configure a valid model unless the scenario overrides it.
+			t.Setenv("MODEL", "openai/gpt-5")
+			// Configure a valid effort unless the scenario overrides it.
+			t.Setenv("REASONING_EFFORT", "low")
+			// Override the selected setting in negative scenarios.
+			if tc.setting != "" {
+				// Install the scenario value, including an empty value.
+				t.Setenv(tc.setting, tc.value)
+			}
 			// Give RunContext a distinguishable context for forwarding checks.
 			ctx, cancel := context.WithCancel(context.Background())
 			// Release the context when the scenario ends.
