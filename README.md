@@ -33,9 +33,8 @@ frontend provides a browser interface for generating and copying messages.
 - **Generation from diffs**: generates messages from unified diffs (the
   CLI feeds `git diff --staged -W`) and summarizes the dominant intent
   rather than listing files.
-- **Self-correcting generation**: generated messages are validated against
-  the format rules; invalid or truncated output is fed back to the model
-  with corrective feedback and regenerated.
+- **Self-correcting generation**: malformed JSON, commit-format violations,
+  and truncated output can trigger one regeneration with corrective feedback.
 - **Structured AI envelopes & calibrated confidence**: decodes structured
   JSON responses (`findings` and `confidence`) via
   `tsaiclient.Client.CompleteJSON`, scores confidence against a four-tier
@@ -371,7 +370,10 @@ See the [Go Package Documentation](https://pkg.go.dev/github.com/thorsphere/tsco
 - The CLI is interactive and expects a TTY for prompting and editing; it is not intended for unattended CI use.
 - Only the OpenRouter provider is supported, via `tsaiclient`.
 - Messages you edit yourself are intentionally not re-validated. Your text is authoritative.
-- AI-generated output quality and self-reported confidence scores depend on the underlying model; envelope/schema violations fail immediately, while message-format and truncation violations are retried once with feedback before failing.
+- AI-generated output quality and self-reported confidence scores depend on
+  the underlying model. Malformed completion JSON, message-format violations,
+  and truncation share one retry with feedback. Provider errors and other
+  envelope violations fail immediately.
 
 ---
 
