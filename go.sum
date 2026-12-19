@@ -4,8 +4,8 @@ github.com/thorsphere/lpsrv v1.0.1 h1:9t52w6i55+e3j8cR2OjgLf1LkvDTG3fhsleOm7L9It
 github.com/thorsphere/lpsrv v1.0.1/go.mod h1:IgjJWwmbOuDuc9mpWnEbrXZtEMo50FhULl57OuubGCE=
 github.com/thorsphere/lpstats v1.6.3 h1:zN6AfZrYOYjbUtTbo1VIYAywMDqBAwPT6uaY72x5uQ0=
 github.com/thorsphere/lpstats v1.6.3/go.mod h1:2FQo16svXojTWo1g52kY0NLMMvbiCYOQ3dD0EyRCMKE=
-github.com/thorsphere/tsaiclient v1.0.5 h1:fdulcEhiT47REgeD9EtdAgCEX+GGWnBv0MFgIOUAsZg=
-github.com/thorsphere/tsaiclient v1.0.5/go.mod h1:xd52vO5hAIlUe0yVAr6eTgy/ejVJg/8SfF1wvQOvn4c=
+github.com/thorsphere/tsaiclient v1.0.6 h1:Nsze1gfqS9V04pbeTallzcLoTXcmUapTkvSYh5/JojA=
+github.com/thorsphere/tsaiclient v1.0.6/go.mod h1:4l8sntcopb265KdJDqev55f4WRrsbDk+37dPWDkbg+8=
 github.com/thorsphere/tserr v1.22.0 h1:cUbKfzNueHUDPMttS5DqmZDXcCFwfJWJUljUUjlMnuc=
 github.com/thorsphere/tserr v1.22.0/go.mod h1:/46EUg2FRJuib9V20lh+Nc0pKEqSLy3XhNrLMszW/NI=
 github.com/thorsphere/tsfio v1.9.1 h1:4QI3CMh9o0/v4xrHdIoNa4tUfBaMGiV/IBujf5vaCn0=

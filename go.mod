@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/thorsphere/lpcli v1.0.4
 	github.com/thorsphere/lpsrv v1.0.1
-	github.com/thorsphere/tsaiclient v1.0.5
+	github.com/thorsphere/tsaiclient v1.0.6
 	github.com/thorsphere/tserr v1.22.0
 	github.com/thorsphere/tslog v1.4.2
 )
