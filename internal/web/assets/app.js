@@ -15,43 +15,72 @@
   const confidenceDetail = document.getElementById("confidence-detail");
   const formatConfidence = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
 
-  // Expand scientific notation without rounding small provider-reported costs.
-  function formatCost(cost) {
-    if (!Number.isFinite(cost)) return "0";
-    const [decimal, exponent] = String(cost).split("e");
-    if (exponent === undefined) return decimal;
-    const sign = decimal.startsWith("-") ? "-" : "";
-    const [whole, fraction = ""] = decimal.slice(sign.length).split(".");
-    const digits = whole + fraction;
-    const point = whole.length + Number(exponent);
-    if (point <= 0) return sign + "0." + "0".repeat(-point) + digits;
-    if (point >= digits.length) return sign + digits + "0".repeat(point - digits.length);
-    return sign + digits.slice(0, point) + "." + digits.slice(point);
+  const formatInteger = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+  const formatSmallCost = new Intl.NumberFormat("en-US", {
+    style: "currency", currency: "USD", minimumFractionDigits: 0, maximumFractionDigits: 5,
+  });
+  const formatStandardCost = new Intl.NumberFormat("en-US", {
+    style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4,
+  });
+
+  function formatCost(cost, model) {
+    if (!Number.isFinite(cost) || cost < 0) return "n/a";
+    if (cost === 0) return model.endsWith(":free") ? "Free" : "$0.00";
+    return (cost < 0.01 ? formatSmallCost : formatStandardCost).format(cost);
   }
 
   // Elapsed is a Go time.Duration encoded as integer nanoseconds.
   function formatElapsed(ns) {
     if (!Number.isSafeInteger(ns) || ns <= 0) return "";
-    if (ns < 1e3) return `${ns}ns`;
-    if (ns < 1e6) return `${ns / 1e3}µs`;
-    if (ns < 1e9) return `${ns / 1e6}ms`;
-    const seconds = Math.floor(ns / 1e9);
-    const hours = Math.floor(seconds / 3600);
-    const minutes = Math.floor(seconds / 60) % 60;
-    const fraction = String(ns % 1e9).padStart(9, "0").replace(/0+$/, "");
-    return `${hours ? `${hours}h` : ""}${hours || minutes ? `${minutes}m` : ""}${seconds % 60}${fraction ? `.${fraction}` : ""}s`;
+    if (ns < 1e9) return `${Math.round(ns / 1e6)}ms`;
+    const seconds = ns / 1e9;
+    if (seconds < 60) return `${seconds.toFixed(1)}s`;
+    const rounded = Math.round(seconds);
+    return `${Math.floor(rounded / 60)}m ${rounded % 60}s`;
   }
 
-  function formatSummary(diff, result) {
+  function generationStat(label, ...values) {
+    const item = document.createElement("div");
+    item.className = "generation-stat";
+    const caption = document.createElement("dt");
+    caption.className = "generation-stat__label";
+    caption.textContent = label;
+    const value = document.createElement("dd");
+    value.className = "generation-stat__value";
+    value.append(...values);
+    item.append(caption, value);
+    return item;
+  }
+
+  function renderGenerationStats(diff, result) {
     // Count Unicode code points like the CLI, not UTF-16 code units or bytes.
     const diffChars = Array.from(diff).length;
     const model = (typeof result.Model === "string" && result.Model.trim()) || "n/a";
     const effort = (typeof result.ReasoningEffort === "string" && result.ReasoningEffort.trim()) || "n/a";
-    const tokens = Number.isSafeInteger(result.Usage?.TotalTokens) ? result.Usage.TotalTokens : 0;
-    const cost = formatCost(result.Usage?.Cost);
+    const tokens = result.Usage?.TotalTokens;
     const elapsed = formatElapsed(result.Elapsed);
-    const summary = `Diff: ${diffChars} chars | Model: ${model} (${effort}) | Tokens: ${tokens} | Cost: $${cost}`;
-    return elapsed ? `${summary} | Elapsed: ${elapsed}` : summary;
+
+    const modelName = document.createElement("span");
+    modelName.className = "generation-stat__model-name";
+    modelName.textContent = model;
+    modelName.title = model;
+
+    const effortPill = document.createElement("span");
+    effortPill.className = "generation-stat__effort";
+    effortPill.textContent = effort;
+    effortPill.title = `Configured reasoning effort: ${effort}`;
+
+    const modelItem = generationStat("Model", modelName, effortPill);
+    modelItem.classList.add("generation-stat--model");
+    const items = [
+      generationStat("Diff", `${formatInteger.format(diffChars)} chars`),
+      modelItem,
+      generationStat("Tokens", Number.isSafeInteger(tokens) && tokens >= 0 ? formatInteger.format(tokens) : "n/a"),
+      generationStat("Cost", formatCost(result.Usage?.Cost, model)),
+    ];
+    if (elapsed) items.push(generationStat("Elapsed", elapsed));
+    generationDetails.replaceChildren(...items);
+    generationDetails.hidden = false;
   }
 
   function responseError(code) {
@@ -103,7 +132,7 @@
     copy.hidden = true;
     confidence.hidden = true;
     generationDetails.hidden = true;
-    generationDetails.textContent = "";
+    generationDetails.replaceChildren();
     const token = tokenInput.value.trim();
     const diff = diffInput.value;
     if (!token) {
@@ -159,8 +188,7 @@
       message.textContent = findings[0];
       message.hidden = false;
       copy.hidden = typeof navigator.clipboard?.writeText !== "function";
-      generationDetails.textContent = formatSummary(diff, result);
-      generationDetails.hidden = false;
+      renderGenerationStats(diff, result);
       showConfidence(envelope.confidence);
       status.textContent = "Message ready to review.";
     } catch {
