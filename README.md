@@ -158,11 +158,12 @@ doesn't require the API token to load; Cloud Run access restrictions still
 apply.
 
 For local use, set `API_TOKEN` and `OPENROUTER_API_KEY` in the API terminal
-only, then start the API and frontend in separate terminals:
+only, then start the API with an explicit model and reasoning effort and
+start the frontend in a separate terminal:
 
 ```sh
 # API terminal
-PORT=8081 go run ./cmd/srv
+PORT=8081 MODEL=google/gemini-helium REASONING_EFFORT=low go run ./cmd/srv
 
 # Frontend terminal (no secrets required)
 PORT=8080 TSCOMMIT_SERVICE_URL=http://127.0.0.1:8081 go run ./cmd/web
@@ -195,15 +196,17 @@ files.
 | `TSCOMMIT_API_TOKEN` | CLI | Application bearer token. Use the same value as `API_TOKEN` on the deployed service. |
 | `API_TOKEN` | Service | Application bearer token accepted by the service. |
 | `OPENROUTER_API_KEY` | Service and direct library users | OpenRouter credential. Keep it out of the CLI and frontend environments. |
+| `MODEL` | Service | OpenRouter model identifier. Direct library users can set this variable or call `WithModel`. |
+| `REASONING_EFFORT` | Service | Explicit reasoning effort (for example, `low` or `none`). Direct library users can set this variable or call `WithReasoningEffort`. |
 | `PORT` | Service and frontend | TCP port bound by `cmd/srv` and `cmd/web` (provided by Cloud Run; set explicitly for local runs). |
 | `EDITOR` | no | Editor opened for the `edit` action (inherited from your shell/git setup). |
 | `TSCOMMIT_LOG_LEVEL` | no (CLI) | Set to `info` to log Git's commit summary. By default, the CLI only logs warnings and above. |
 
-Generation defaults to model `google/gemini-4-hydrogen`, a cap of 16,000
-completion tokens, `low` reasoning effort, and a 2-minute per-attempt
-provider request timeout (`DefaultTimeout`; `MaxGenerateDuration` is 4
-minutes across up to 2 attempts). Temperature is unset, so the model or
-provider default applies.
+There is no default model or reasoning effort. The API fails to start if
+either setting is unset or blank. Generation uses a cap of 16,000 completion
+tokens and a 2-minute per-attempt provider request timeout (`DefaultTimeout`;
+`MaxGenerateDuration` is 4 minutes across up to 2 attempts). Temperature is
+unset, so the model or provider default applies.
 
 ### Generation response
 
@@ -229,6 +232,12 @@ Configure the same `GOOGLE_*` variable names in the GitHub `staging` and
 `production` environments, with each environment's own project and deployer
 identity. Restrict `production` to release tags in GitHub and scope its
 Google Cloud Workload Identity Federation access to the production environment.
+
+Before deploying, set `MODEL` and `REASONING_EFFORT` directly on each Cloud
+Run API service (staging and production). In the Cloud Run console, use
+**Edit & deploy new revision → Variables & Secrets** (or set them when
+creating the service). Do not add these settings to GitHub Actions. Automated
+API deployments preserve the service's existing runtime environment variables.
 
 To allow clients to connect without a Google identity token, set
 `GOOGLE_CLOUD_RUN_ACCESS=public` in the corresponding GitHub environment.
@@ -286,8 +295,9 @@ type Config struct {
     reasoningEffort string // The reasoning effort level passed to the AI provider.
 }
 
-// NewConfig returns a Config populated with the package defaults: the
-// default model identifier and the default reasoning effort level.
+// NewConfig returns a Config populated from MODEL and
+// REASONING_EFFORT, with surrounding whitespace trimmed. Missing or
+// blank settings remain empty and must be set before calling NewGenerator.
 func NewConfig() *Config
 
 // WithModel sets the model identifier to model, trimmed of leading and
@@ -297,7 +307,7 @@ func (cfg *Config) WithModel(model string) *Config
 
 // WithReasoningEffort sets the reasoning effort level to effort, trimmed of
 // leading and trailing whitespace, and returns cfg. An empty effort clears
-// the level so the provider default applies. It is a no-op returning nil
+// the level and prevents generator construction. It is a no-op returning nil
 // when cfg is nil.
 func (cfg *Config) WithReasoningEffort(effort string) *Config
 
@@ -306,13 +316,13 @@ func (cfg *Config) WithReasoningEffort(effort string) *Config
 func (cfg *Config) Model() string
 
 // ReasoningEffort returns the configured reasoning effort level, or an
-// empty string when cfg is nil. An empty level means the provider default
-// applies.
+// empty string when cfg is nil.
 func (cfg *Config) ReasoningEffort() string
 
 // NewGenerator returns a Generator configured with cfg and the environment
-// API key alongside a freshly minted sticky routing key. cfg must be
-// non-nil; pass at least NewConfig().
+// API key alongside a freshly minted sticky routing key, or an error if cfg
+// is nil, the AI provider is misconfigured, or the API key configuration is
+// invalid. Both the model and reasoning effort in cfg must be nonempty.
 func NewGenerator(cfg *Config) (*Generator, error)
 
 // Generate returns one validated Conventional Commits message in the
@@ -321,7 +331,8 @@ func (g *Generator) Generate(ctx context.Context, diff string) (tsaiclient.JSONR
 ```
 
 Typical non-interactive use of the generation core (e.g. from a service
-handler that has already bounded the request body size):
+handler that has already bounded the request body size), with
+`OPENROUTER_API_KEY`, `MODEL`, and `REASONING_EFFORT` set:
 
 ```go
 package main
