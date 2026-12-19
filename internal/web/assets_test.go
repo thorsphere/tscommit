@@ -86,6 +86,7 @@ func TestWebRoutes(t *testing.T) {
 			`data-endpoint="` + api.GeneratePath + `"`, `data-max-bytes="` + strconv.Itoa(api.MaxBodyBytes) + `"`,
 			`href="/assets/app.css"`, `src="/assets/app.js"`, `type="password"`,
 			`id="model" class="hint" hidden`, `Model: <span id="model-name">`,
+			`id="reasoning-effort" class="hint" hidden`, `Configured reasoning effort: <span id="reasoning-effort-value">`,
 			`id="confidence" class="confidence" hidden`, `id="confidence-score"`,
 			`<meter id="confidence-meter" min="0" max="1"`, `aria-describedby="confidence-detail"`,
 		}},
@@ -97,6 +98,7 @@ func TestWebRoutes(t *testing.T) {
 		{"script", http.MethodGet, "/assets/app.js", http.StatusOK, "text/javascript; charset=utf-8", []string{
 			"form.dataset.endpoint", "envelope?.findings", "showConfidence(envelope.confidence)",
 			"modelName.textContent", "result.Model", "Not reported",
+			"reasoningEffortValue.textContent", "result.ReasoningEffort",
 		}},
 		{"script HEAD", http.MethodHead, "/assets/app.js", http.StatusOK, "text/javascript; charset=utf-8", nil},
 		{"old stylesheet route absent", http.MethodGet, "/assets/commit.css", http.StatusNotFound, "", nil},
