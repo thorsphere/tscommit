@@ -32,7 +32,7 @@ type Generator struct {
 // NewGenerator returns a Generator configured with cfg and the environment
 // API key alongside a freshly minted sticky routing key, or an error if cfg
 // is nil, the AI provider is misconfigured, or the API key configuration is
-// invalid. A nil cfg is rejected; callers must pass at least NewConfig.
+// invalid. Both the model and reasoning effort in cfg must be nonempty.
 func NewGenerator(cfg *Config) (*Generator, error) {
 	// Return an error if cfg is nil instead of silently defaulting.
 	if cfg == nil {
