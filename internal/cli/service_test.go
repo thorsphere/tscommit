@@ -16,6 +16,7 @@ import (
 	"slices"        // Import the slices package for comparing findings.
 	"strings"       // Import the strings package for constructing diffs and responses.
 	"testing"       // Import the testing package for table-driven tests.
+	"time"          // Import the time package for completion duration fixtures.
 	"unicode/utf8"  // Import the utf8 package for truncation boundary checks.
 
 	"github.com/thorsphere/tsaiclient"            // Import the tsaiclient package for the response type.
@@ -142,6 +143,7 @@ func TestServiceGenerate(t *testing.T) {
 		Envelope: tsaiclient.Envelope{Findings: []string{"feat(cli): use service"}, Confidence: 0.91},
 		Model:    "remote-model",
 		Usage:    tsaiclient.Usage{PromptTokens: 32, CompletionTokens: 10, ReasoningTokens: 5, TotalTokens: 42, Cost: 0.002},
+		Elapsed:  2400 * time.Millisecond,
 	}
 	// Define service responses and failure cases.
 	cases := []struct {
@@ -151,8 +153,8 @@ func TestServiceGenerate(t *testing.T) {
 		wantErr    string // The expected diagnostic substring, if any.
 		wantEffort string // The configured reasoning effort expected on success.
 	}{
-		{"success", http.StatusOK, `{"Envelope":{"findings":["feat(cli): use service"],"confidence":0.91},"Model":"remote-model","ReasoningEffort":"medium","Truncated":false,"Usage":{"PromptTokens":32,"CompletionTokens":10,"ReasoningTokens":5,"TotalTokens":42,"Cost":0.002}}`, "", "medium"},
-		{"success without effort field", http.StatusOK, `{"Envelope":{"findings":["feat(cli): use service"],"confidence":0.91},"Model":"remote-model","Truncated":false,"Usage":{"PromptTokens":32,"CompletionTokens":10,"ReasoningTokens":5,"TotalTokens":42,"Cost":0.002}}`, "", ""},
+		{"success", http.StatusOK, `{"Envelope":{"findings":["feat(cli): use service"],"confidence":0.91},"Model":"remote-model","ReasoningEffort":"medium","Truncated":false,"Usage":{"PromptTokens":32,"CompletionTokens":10,"ReasoningTokens":5,"TotalTokens":42,"Cost":0.002},"Elapsed":2400000000}`, "", "medium"},
+		{"success without effort field", http.StatusOK, `{"Envelope":{"findings":["feat(cli): use service"],"confidence":0.91},"Model":"remote-model","Truncated":false,"Usage":{"PromptTokens":32,"CompletionTokens":10,"ReasoningTokens":5,"TotalTokens":42,"Cost":0.002},"Elapsed":2400000000}`, "", ""},
 		{"unauthorized", http.StatusUnauthorized, "private-response", "HTTP 401", ""},
 		{"redirect", http.StatusTemporaryRedirect, "private-response", "HTTP 307", ""},
 		{"server error", http.StatusInternalServerError, "private-response", "HTTP 500", ""},
@@ -209,7 +211,7 @@ func TestServiceGenerate(t *testing.T) {
 				// Set the effort expected for the current response.
 				want.ReasoningEffort = tc.wantEffort
 				// Check all completion metadata and the envelope.
-				if got.Model != want.Model || got.ReasoningEffort != want.ReasoningEffort || got.Truncated != want.Truncated || got.Usage != want.Usage ||
+				if got.Model != want.Model || got.ReasoningEffort != want.ReasoningEffort || got.Truncated != want.Truncated || got.Usage != want.Usage || got.Elapsed != want.Elapsed ||
 					got.Envelope.Confidence != want.Envelope.Confidence || !slices.Equal(got.Envelope.Findings, want.Envelope.Findings) {
 					t.Errorf("message = %+v, want %+v", got, want)
 				}
