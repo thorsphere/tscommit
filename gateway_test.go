@@ -16,6 +16,7 @@ import (
 	"slices"        // Import the slices package for comparing findings.
 	"strings"       // Import the strings package for string handling.
 	"testing"       // Import the testing package for unit tests.
+	"time"          // Import the time package for completion duration fixtures.
 
 	"github.com/thorsphere/tsaiclient" // Import the tsaiclient package for AI client interactions.
 	"github.com/thorsphere/tscommit"   // Import the tscommit package under test.
@@ -25,7 +26,7 @@ import (
 // equalResult reports whether two results have identical fields, including nil findings.
 func equalResult(got, want tsaiclient.JSONResult) bool {
 	// Compare the comparable fields and then the findings slice.
-	return got.Model == want.Model && got.ReasoningEffort == want.ReasoningEffort && got.Truncated == want.Truncated && got.Usage == want.Usage &&
+	return got.Model == want.Model && got.ReasoningEffort == want.ReasoningEffort && got.Truncated == want.Truncated && got.Usage == want.Usage && got.Elapsed == want.Elapsed &&
 		got.Envelope.Confidence == want.Envelope.Confidence &&
 		(got.Envelope.Findings == nil) == (want.Envelope.Findings == nil) &&
 		slices.Equal(got.Envelope.Findings, want.Envelope.Findings)
@@ -51,7 +52,7 @@ func TestGenMessage(t *testing.T) {
 	// Mirror the operation wrapper and metadata returned by tsaiclient.CompleteJSON.
 	malformed := chatTurn{
 		err: tserr.Op(&tserr.OpArgs{Op: "decode envelope", Fn: "OpenRouter", Err: syntaxErr}),
-		res: tsaiclient.JSONResult{Model: "m1", Usage: tsaiclient.Usage{PromptTokens: 10, CompletionTokens: 5, ReasoningTokens: 2, TotalTokens: 15, Cost: 0.125}},
+		res: tsaiclient.JSONResult{Model: "m1", Usage: tsaiclient.Usage{PromptTokens: 10, CompletionTokens: 5, ReasoningTokens: 2, TotalTokens: 15, Cost: 0.125}, Elapsed: 600 * time.Millisecond},
 	}
 	// Capture a syntax error unrelated to escaping: a missing comma between fields.
 	missingCommaErr := json.Unmarshal([]byte(`{"findings":["fix(locale): remove override"] "confidence":0.75}`), &envelope)
@@ -100,12 +101,14 @@ func TestGenMessage(t *testing.T) {
 				Model:           "google/gemini-4-hydrogen",
 				ReasoningEffort: "low",
 				Usage:           tsaiclient.Usage{PromptTokens: 3, CompletionTokens: 5, ReasoningTokens: 2, TotalTokens: 120, Cost: 0.125},
+				Elapsed:         2 * time.Second,
 			}}},
 			want: tsaiclient.JSONResult{
 				Envelope:        tsaiclient.Envelope{Findings: []string{"feat(login): add login"}, Confidence: 0.9},
 				Model:           "google/gemini-4-hydrogen",
 				ReasoningEffort: "low",
 				Usage:           tsaiclient.Usage{PromptTokens: 3, CompletionTokens: 5, ReasoningTokens: 2, TotalTokens: 120, Cost: 0.125},
+				Elapsed:         2 * time.Second,
 			},
 			wantCalls: 1,
 		},
@@ -137,22 +140,32 @@ func TestGenMessage(t *testing.T) {
 					Envelope: tsaiclient.Envelope{Findings: []string{"wip(login): x"}, Confidence: 0.4},
 					Model:    "google/gemini-4-hydrogen",
 					Usage:    tsaiclient.Usage{PromptTokens: 100, CompletionTokens: 20, ReasoningTokens: 12, TotalTokens: 120, Cost: 0.125},
+					Elapsed:  400 * time.Millisecond,
 				}},
 				{res: tsaiclient.JSONResult{
 					Envelope: tsaiclient.Envelope{Findings: []string{"feat(login): add login"}, Confidence: 0.95},
 					Model:    "google/gemini-4-hydrogen-001",
 					Usage:    tsaiclient.Usage{PromptTokens: 110, CompletionTokens: 40, ReasoningTokens: 18, TotalTokens: 150, Cost: 0.25},
+					Elapsed:  2 * time.Second,
 				}},
 			},
-			want: expectedResult("feat(login): add login", 0.95, "google/gemini-4-hydrogen-001",
-				tsaiclient.Usage{PromptTokens: 210, CompletionTokens: 60, ReasoningTokens: 30, TotalTokens: 270, Cost: 0.375}),
+			want: tsaiclient.JSONResult{
+				Envelope: tsaiclient.Envelope{Findings: []string{"feat(login): add login"}, Confidence: 0.95},
+				Model:    "google/gemini-4-hydrogen-001",
+				Usage:    tsaiclient.Usage{PromptTokens: 210, CompletionTokens: 60, ReasoningTokens: 30, TotalTokens: 270, Cost: 0.375},
+				Elapsed:  2400 * time.Millisecond,
+			},
 			wantCalls: 2,
 		},
 		{
 			name:   "retry after malformed JSON keeps failed attempt metadata",
 			script: []chatTurn{malformed, okTurnMeta(`fix(locale): remove "en" override`, 0.9, "", 20, 0.25)},
-			want: expectedResult(`fix(locale): remove "en" override`, 0.9, "m1",
-				tsaiclient.Usage{PromptTokens: 10, CompletionTokens: 5, ReasoningTokens: 2, TotalTokens: 35, Cost: 0.375}),
+			want: tsaiclient.JSONResult{
+				Envelope: tsaiclient.Envelope{Findings: []string{`fix(locale): remove "en" override`}, Confidence: 0.9},
+				Model:    "m1",
+				Usage:    tsaiclient.Usage{PromptTokens: 10, CompletionTokens: 5, ReasoningTokens: 2, TotalTokens: 35, Cost: 0.375},
+				Elapsed:  600 * time.Millisecond,
+			},
 			wantCalls:   2,
 			wantJSONFix: true,
 		},
@@ -201,10 +214,16 @@ func TestGenMessage(t *testing.T) {
 					Model:     "m1",
 					Truncated: true,
 					Usage:     tsaiclient.Usage{TotalTokens: 100, Cost: 0.125},
+					Elapsed:   time.Second,
 				}},
 				okTurnMeta("feat(login): add login", 0.9, "m1", 200, 0.25),
 			},
-			want:      expectedResult("feat(login): add login", 0.9, "m1", tsaiclient.Usage{TotalTokens: 300, Cost: 0.375}),
+			want: tsaiclient.JSONResult{
+				Envelope: tsaiclient.Envelope{Findings: []string{"feat(login): add login"}, Confidence: 0.9},
+				Model:    "m1",
+				Usage:    tsaiclient.Usage{TotalTokens: 300, Cost: 0.375},
+				Elapsed:  time.Second,
+			},
 			wantCalls: 2,
 		},
 		{
