@@ -42,6 +42,10 @@ func sessionIDFrom(t *testing.T, rendered string) string {
 // provider/API-key environment configurations. It uses t.Setenv and must not
 // call t.Parallel.
 func TestNewGenerator(t *testing.T) {
+	// Configure a model for generator construction from the environment.
+	t.Setenv("MODEL", "open/for-5")
+	// Configure an explicit reasoning effort.
+	t.Setenv("REASONING_EFFORT", "low")
 	// Define the configuration and environment scenarios.
 	cases := []struct {
 		name        string           // The scenario name.
@@ -51,7 +55,7 @@ func TestNewGenerator(t *testing.T) {
 		wantErrText string           // Substring the returned error must contain.
 	}{
 		{
-			name: "default config with valid API key builds generator",
+			name: "environment config with valid API key builds generator",
 			cfg:  tscommit.NewConfig(),
 			key:  "sk-or-v1-test-key",
 		},
@@ -63,7 +67,7 @@ func TestNewGenerator(t *testing.T) {
 		},
 		{
 			name: "explicit config with valid API key builds generator",
-			cfg:  tscommit.NewConfig().WithModel("openai/gpt-5").WithReasoningEffort("low"),
+			cfg:  tscommit.NewConfig().WithModel("open/for-5").WithReasoningEffort("low"),
 			key:  "sk-or-v1-test-key",
 		},
 		{
@@ -71,7 +75,7 @@ func TestNewGenerator(t *testing.T) {
 			cfg:         tscommit.NewConfig().WithModel(""),
 			key:         "sk-or-v1-test-key",
 			wantErr:     true,
-			wantErrText: "new config",
+			wantErrText: "MODEL",
 		},
 		{
 			name:        "invalid reasoning effort fails",
@@ -271,8 +275,8 @@ func TestGeneratorGenerate(t *testing.T) {
 				// Use an uninitialized Generator literal to exercise the zero-value guard.
 				gen = &tscommit.Generator{}
 			default:
-				// Construct a valid generator via NewGenerator with default config.
-				built, err := tscommit.NewGenerator(tscommit.NewConfig())
+				// Construct a valid generator with explicit provider settings.
+				built, err := tscommit.NewGenerator(tscommit.NewConfig().WithModel("openai/gpt-5").WithReasoningEffort("low"))
 				// Fail if setup construction unexpectedly fails.
 				if err != nil {
 					t.Error(tserr.NilExpected(&tserr.NilExpectedArgs{Op: "NewGenerator", Err: err}))
