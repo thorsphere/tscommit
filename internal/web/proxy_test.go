@@ -59,7 +59,7 @@ func TestProxyGeneration(t *testing.T) {
 	// Define the default input and the expected complete API response.
 	const (
 		body  = `{"diff":" diff --git a/x b/x\n"}`                                       // The encoded input, with significant diff whitespace.
-		valid = `{"Envelope":{"findings":["feat(web): add frontend"],"confidence":0.9}}` // The API's success shape.
+		valid = `{"Envelope":{"findings":["feat(web): add frontend"],"confidence":0.9}}` // A successful response without model metadata.
 	)
 	// Cover input validation, successful forwarding, and upstream failures.
 	cases := []struct {
@@ -74,8 +74,10 @@ func TestProxyGeneration(t *testing.T) {
 		upCloseErr error    // A simulated error closing the upstream response body.
 		upErr      error    // The transport error to simulate when non-nil.
 		wantStatus int      // The expected frontend status.
+		wantModel  string   // The expected model identifier in a successful response.
 	}{
-		{name: "success", upStatus: 200, upBody: valid, wantStatus: 200},
+		{name: "success with model", upStatus: 200, upBody: `{"Envelope":{"findings":["feat(web): add frontend"],"confidence":0.9},"Model":"provider/model"}`, wantStatus: 200, wantModel: "provider/model"},
+		{name: "success without model", upStatus: 200, upBody: valid, wantStatus: 200},
 		{name: "exact limit", body: strings.Repeat(" ", api.MaxBodyBytes-len(body)) + body, upStatus: 200, upBody: valid, wantStatus: 200},
 		{name: "missing token", auth: []string{}, wantStatus: 401},
 		{name: "duplicate token", auth: []string{"Bearer test-token", "Bearer test-token"}, wantStatus: 401},
@@ -220,10 +222,18 @@ func TestProxyGeneration(t *testing.T) {
 				// Check the frontend's own challenge.
 				checkString(t, "WWW-Authenticate", w.Header().Get("WWW-Authenticate"), "Bearer")
 			}
-			// Verify that complete messages retain the browser's expected JSON shape.
-			if tc.wantStatus == http.StatusOK && !strings.Contains(w.Body.String(), `"findings":["feat(web): add frontend"]`) {
-				// Report the missing message.
-				t.Error(tserr.Empty("commit message"))
+			// Verify that successful responses preserve the message and report the expected model.
+			if tc.wantStatus == http.StatusOK {
+				// Check that the response still contains the generated message.
+				if !strings.Contains(w.Body.String(), `"findings":["feat(web): add frontend"]`) {
+					// Report the missing message.
+					t.Error(tserr.Empty("commit message"))
+				}
+				// Check the exact JSON key and model identifier read by the browser.
+				if !strings.Contains(w.Body.String(), fmt.Sprintf(`"Model":%q`, tc.wantModel)) {
+					// Report the unexpected model metadata.
+					t.Errorf("response %s does not contain model %q", w.Body.String(), tc.wantModel)
+				}
 			}
 			// Reject leaks in client-visible error bodies.
 			if strings.Contains(w.Body.String(), "private API error") {
