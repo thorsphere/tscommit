@@ -117,7 +117,7 @@ Below 75% confidence, you will see the generation summary and the generated
 message, and be asked what to do:
 
 ```sh
-Diff: 1420 chars | Model: google/gemini-4-hydrogen (low) | Tokens: 412 | Cost: $0.00031
+Diff: 1420 chars | Model: google/gemini-4-hydrogen (low) | Tokens: 412 | Cost: $0.00031 | Elapsed: 2.4s
 
 feat(git): add staged-diff truncation
 
@@ -139,9 +139,12 @@ Apply this commit? [Y/e/r/n] (Y=commit, e=edit, r=regenerate, n=cancel):
 Open `/` on the running web frontend in your browser. Enter the API's
 application bearer token (`API_TOKEN`, the same value the CLI uses as
 `TSCOMMIT_API_TOKEN`) and paste the output of `git diff --staged -W`.
-The result shows the model identifier and reasoning effort returned by the API
-on the same line. Missing values appear as `Not reported`. Reasoning
-effort is a request setting, not a measurement of what the provider used.
+Like the CLI, the browser shows the diff character count, serving model
+with configured reasoning effort in parentheses, total tokens, USD cost,
+and elapsed completion time when available. Missing model or effort appears
+as `n/a`. Reasoning effort is a request setting, not a measurement of what
+the provider used. The browser counts the diff as submitted; it does not
+truncate it.
 A color-coded confidence bar shows a percentage and a text label (Very low,
 Low, Moderate, or High). The score reflects how clearly the diff conveys
 intent, not whether the message is correct.
@@ -221,6 +224,11 @@ provider-reported prompt, completion, reasoning, and total tokens, plus
 cost in USD, across all attempts for that request,
 including attempts rejected for invalid format or truncation. Failed requests
 use the HTTP error response, not a result with usage.
+
+`Elapsed` is the sum of completion durations in nanoseconds across all
+attempts for the request, including retries. It excludes envelope decoding
+and is not the end-to-end request time. The CLI and browser display it in
+human-readable units and omit it when the service does not report it.
 
 ### Cloud Run deployments
 
