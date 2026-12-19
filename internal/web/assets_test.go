@@ -85,8 +85,7 @@ func TestWebRoutes(t *testing.T) {
 		{"page", http.MethodGet, "/", http.StatusOK, "text/html; charset=utf-8", []string{
 			`data-endpoint="` + api.GeneratePath + `"`, `data-max-bytes="` + strconv.Itoa(api.MaxBodyBytes) + `"`,
 			`href="/assets/app.css"`, `src="/assets/app.js"`, `type="password"`,
-			`id="model" class="hint" hidden`, `Model: <span id="model-name">`,
-			`id="reasoning-effort" class="hint" hidden`, `Configured reasoning effort: <span id="reasoning-effort-value">`,
+			`<p id="generation-details" class="hint" hidden>Model: <span id="model-name"></span> · Reasoning effort: <span id="reasoning-effort-value"></span></p>`,
 			`id="confidence" class="confidence" hidden`, `id="confidence-score"`,
 			`<meter id="confidence-meter" min="0" max="1"`, `aria-describedby="confidence-detail"`,
 		}},
