@@ -10,12 +10,49 @@
   const message = document.getElementById("message");
   const confidence = document.getElementById("confidence");
   const generationDetails = document.getElementById("generation-details");
-  const modelName = document.getElementById("model-name");
-  const reasoningEffortValue = document.getElementById("reasoning-effort-value");
   const confidenceScore = document.getElementById("confidence-score");
   const confidenceMeter = document.getElementById("confidence-meter");
   const confidenceDetail = document.getElementById("confidence-detail");
   const formatConfidence = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
+
+  // Expand scientific notation without rounding small provider-reported costs.
+  function formatCost(cost) {
+    if (!Number.isFinite(cost)) return "0";
+    const [decimal, exponent] = String(cost).split("e");
+    if (exponent === undefined) return decimal;
+    const sign = decimal.startsWith("-") ? "-" : "";
+    const [whole, fraction = ""] = decimal.slice(sign.length).split(".");
+    const digits = whole + fraction;
+    const point = whole.length + Number(exponent);
+    if (point <= 0) return sign + "0." + "0".repeat(-point) + digits;
+    if (point >= digits.length) return sign + digits + "0".repeat(point - digits.length);
+    return sign + digits.slice(0, point) + "." + digits.slice(point);
+  }
+
+  // Elapsed is a Go time.Duration encoded as integer nanoseconds.
+  function formatElapsed(ns) {
+    if (!Number.isSafeInteger(ns) || ns <= 0) return "";
+    if (ns < 1e3) return `${ns}ns`;
+    if (ns < 1e6) return `${ns / 1e3}µs`;
+    if (ns < 1e9) return `${ns / 1e6}ms`;
+    const seconds = Math.floor(ns / 1e9);
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor(seconds / 60) % 60;
+    const fraction = String(ns % 1e9).padStart(9, "0").replace(/0+$/, "");
+    return `${hours ? `${hours}h` : ""}${hours || minutes ? `${minutes}m` : ""}${seconds % 60}${fraction ? `.${fraction}` : ""}s`;
+  }
+
+  function formatSummary(diff, result) {
+    // Count Unicode code points like the CLI, not UTF-16 code units or bytes.
+    const diffChars = Array.from(diff).length;
+    const model = (typeof result.Model === "string" && result.Model.trim()) || "n/a";
+    const effort = (typeof result.ReasoningEffort === "string" && result.ReasoningEffort.trim()) || "n/a";
+    const tokens = Number.isSafeInteger(result.Usage?.TotalTokens) ? result.Usage.TotalTokens : 0;
+    const cost = formatCost(result.Usage?.Cost);
+    const elapsed = formatElapsed(result.Elapsed);
+    const summary = `Diff: ${diffChars} chars | Model: ${model} (${effort}) | Tokens: ${tokens} | Cost: $${cost}`;
+    return elapsed ? `${summary} | Elapsed: ${elapsed}` : summary;
+  }
 
   function responseError(code) {
     switch (code) {
@@ -66,8 +103,7 @@
     copy.hidden = true;
     confidence.hidden = true;
     generationDetails.hidden = true;
-    modelName.textContent = "";
-    reasoningEffortValue.textContent = "";
+    generationDetails.textContent = "";
     const token = tokenInput.value.trim();
     const diff = diffInput.value;
     if (!token) {
@@ -123,8 +159,7 @@
       message.textContent = findings[0];
       message.hidden = false;
       copy.hidden = typeof navigator.clipboard?.writeText !== "function";
-      modelName.textContent = (typeof result.Model === "string" && result.Model.trim()) || "Not reported";
-      reasoningEffortValue.textContent = (typeof result.ReasoningEffort === "string" && result.ReasoningEffort.trim()) || "Not reported";
+      generationDetails.textContent = formatSummary(diff, result);
       generationDetails.hidden = false;
       showConfidence(envelope.confidence);
       status.textContent = "Message ready to review.";
