@@ -85,7 +85,7 @@ func TestWebRoutes(t *testing.T) {
 		{"page", http.MethodGet, "/", http.StatusOK, "text/html; charset=utf-8", []string{
 			`data-endpoint="` + api.GeneratePath + `"`, `data-max-bytes="` + strconv.Itoa(api.MaxBodyBytes) + `"`,
 			`href="/assets/app.css"`, `src="/assets/app.js"`, `type="password"`,
-			`<p id="generation-details" class="hint" hidden>Model: <span id="model-name"></span> · Reasoning effort: <span id="reasoning-effort-value"></span></p>`,
+			`<p id="generation-details" class="hint" hidden></p>`,
 			`id="confidence" class="confidence" hidden`, `id="confidence-score"`,
 			`<meter id="confidence-meter" min="0" max="1"`, `aria-describedby="confidence-detail"`,
 		}},
@@ -96,8 +96,7 @@ func TestWebRoutes(t *testing.T) {
 		{"stylesheet HEAD", http.MethodHead, "/assets/app.css", http.StatusOK, "text/css; charset=utf-8", nil},
 		{"script", http.MethodGet, "/assets/app.js", http.StatusOK, "text/javascript; charset=utf-8", []string{
 			"form.dataset.endpoint", "envelope?.findings", "showConfidence(envelope.confidence)",
-			"modelName.textContent", "result.Model", "Not reported",
-			"reasoningEffortValue.textContent", "result.ReasoningEffort",
+			"generationDetails.textContent = formatSummary(diff, result)",
 		}},
 		{"script HEAD", http.MethodHead, "/assets/app.js", http.StatusOK, "text/javascript; charset=utf-8", nil},
 		{"old stylesheet route absent", http.MethodGet, "/assets/commit.css", http.StatusNotFound, "", nil},
