@@ -9,9 +9,8 @@
   const status = document.getElementById("status");
   const message = document.getElementById("message");
   const confidence = document.getElementById("confidence");
-  const model = document.getElementById("model");
+  const generationDetails = document.getElementById("generation-details");
   const modelName = document.getElementById("model-name");
-  const reasoningEffort = document.getElementById("reasoning-effort");
   const reasoningEffortValue = document.getElementById("reasoning-effort-value");
   const confidenceScore = document.getElementById("confidence-score");
   const confidenceMeter = document.getElementById("confidence-meter");
@@ -66,10 +65,9 @@
     message.hidden = true;
     copy.hidden = true;
     confidence.hidden = true;
+    generationDetails.hidden = true;
     modelName.textContent = "";
-    model.hidden = true;
     reasoningEffortValue.textContent = "";
-    reasoningEffort.hidden = true;
     const token = tokenInput.value.trim();
     const diff = diffInput.value;
     if (!token) {
@@ -126,9 +124,8 @@
       message.hidden = false;
       copy.hidden = typeof navigator.clipboard?.writeText !== "function";
       modelName.textContent = (typeof result.Model === "string" && result.Model.trim()) || "Not reported";
-      model.hidden = false;
       reasoningEffortValue.textContent = (typeof result.ReasoningEffort === "string" && result.ReasoningEffort.trim()) || "Not reported";
-      reasoningEffort.hidden = false;
+      generationDetails.hidden = false;
       showConfidence(envelope.confidence);
       status.textContent = "Message ready to review.";
     } catch {
