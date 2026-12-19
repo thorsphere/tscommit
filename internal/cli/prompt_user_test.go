@@ -14,6 +14,7 @@ import (
 	"fmt"     // Import the fmt package for formatting quoted values in failures.
 	"strings" // Import the strings package for string manipulation.
 	"testing" // Import the testing package for table-driven tests.
+	"time"    // Import the time package for completion duration fixtures.
 
 	"github.com/thorsphere/lpcli"                 // Import the lpcli package for interactive prompting.
 	"github.com/thorsphere/tsaiclient"            // Import the tsaiclient package for result fixtures.
@@ -393,8 +394,8 @@ func TestDiffInfo(t *testing.T) {
 
 // TestFormatSummary tests that formatSummary renders diff character count,
 // optional truncation indicator, model fallback, the reasoning effort in
-// brackets after the model name, billed tokens, and non-scientific
-// USD cost.
+// parentheses after the model name, billed tokens, non-scientific USD cost,
+// and completion duration when present.
 func TestFormatSummary(t *testing.T) {
 	// Define the test cases.
 	cases := []struct {
@@ -408,18 +409,18 @@ func TestFormatSummary(t *testing.T) {
 			name:      "full metadata without truncation",
 			diffChars: 1420,
 			truncated: false,
-			res:       tsaiclient.JSONResult{Model: "google/gemini-4-hydrogen", ReasoningEffort: "high", Usage: tsaiclient.Usage{TotalTokens: 320, Cost: 0.0025}},
-			want:      "Diff: 1420 chars | Model: google/gemini-4-hydrogen (high) | Tokens: 320 | Cost: $0.0025",
+			res:       tsaiclient.JSONResult{Model: "google/gemini-4-hydrogen", ReasoningEffort: "high", Usage: tsaiclient.Usage{TotalTokens: 320, Cost: 0.0025}, Elapsed: 2400 * time.Millisecond},
+			want:      "Diff: 1420 chars | Model: google/gemini-4-hydrogen (high) | Tokens: 320 | Cost: $0.0025 | Elapsed: 2.4s",
 		},
 		{
 			name:      "truncated diff adds marker",
 			diffChars: 100000,
 			truncated: true,
-			res:       tsaiclient.JSONResult{Model: "openai/gpt-5", ReasoningEffort: "low", Usage: tsaiclient.Usage{TotalTokens: 1500, Cost: 0.015}},
-			want:      "Diff: 100000 (Truncated) chars | Model: openai/gpt-5 (low) | Tokens: 1500 | Cost: $0.015",
+			res:       tsaiclient.JSONResult{Model: "openai/gpt-5", ReasoningEffort: "low", Usage: tsaiclient.Usage{TotalTokens: 1500, Cost: 0.015}, Elapsed: 850 * time.Millisecond},
+			want:      "Diff: 100000 (Truncated) chars | Model: openai/gpt-5 (low) | Tokens: 1500 | Cost: $0.015 | Elapsed: 850ms",
 		},
 		{
-			name:      "unreported metadata uses n/a and zero cost without scientific notation",
+			name:      "unreported metadata uses n/a and zero cost and omits elapsed",
 			diffChars: 42,
 			truncated: false,
 			res:       tsaiclient.JSONResult{},
