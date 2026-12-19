@@ -140,10 +140,12 @@ Apply this commit? [Y/e/r/n] (Y=commit, e=edit, r=regenerate, n=cancel):
 Open `/` on the running web frontend in your browser. Enter the API's
 application bearer token (`API_TOKEN`, the same value the CLI uses as
 `TSCOMMIT_API_TOKEN`) and paste the output of `git diff --staged -W`.
-The result shows the model identifier reported by the API (or `Not reported`
-if unavailable) and a color-coded confidence bar with a percentage and a
-text label (Very low, Low, Moderate, or High). The score reflects how clearly
-the diff conveys intent, not whether the message is correct.
+The result shows the model identifier and the configured reasoning effort
+returned by the API. Missing values appear as `Not reported`. Reasoning
+effort is a request setting, not a measurement of what the provider used.
+A color-coded confidence bar shows a percentage and a text label (Very low,
+Low, Moderate, or High). The score reflects how clearly the diff conveys
+intent, not whether the message is correct.
 Review the message before copying it into your Git workflow; the browser
 does not create a commit. If the encoded request exceeds 128 KiB, send a
 smaller diff.
