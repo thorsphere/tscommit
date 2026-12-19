@@ -139,12 +139,12 @@ Apply this commit? [Y/e/r/n] (Y=commit, e=edit, r=regenerate, n=cancel):
 Open `/` on the running web frontend in your browser. Enter the API's
 application bearer token (`API_TOKEN`, the same value the CLI uses as
 `TSCOMMIT_API_TOKEN`) and paste the output of `git diff --staged -W`.
-Like the CLI, the browser shows the diff character count, serving model
-with configured reasoning effort in parentheses, total tokens, USD cost,
-and elapsed completion time when available. Missing model or effort appears
-as `n/a`. Reasoning effort is a request setting, not a measurement of what
-the provider used. The browser counts the diff as submitted; it does not
-truncate it.
+The statistics strip above the message shows the diff character count,
+serving model, total tokens, USD cost, and elapsed completion time when
+available. The pill beside the model shows the configured reasoning effort,
+not what the provider used. Missing model or effort appears as `n/a`.
+Zero-cost models whose IDs end in `:free` display `Free`. The browser counts
+the diff as submitted; it does not truncate it.
 A color-coded confidence bar shows a percentage and a text label (Very low,
 Low, Moderate, or High). The score reflects how clearly the diff conveys
 intent, not whether the message is correct.
