@@ -9,6 +9,8 @@
   const status = document.getElementById("status");
   const message = document.getElementById("message");
   const confidence = document.getElementById("confidence");
+  const model = document.getElementById("model");
+  const modelName = document.getElementById("model-name");
   const confidenceScore = document.getElementById("confidence-score");
   const confidenceMeter = document.getElementById("confidence-meter");
   const confidenceDetail = document.getElementById("confidence-detail");
@@ -62,6 +64,8 @@
     message.hidden = true;
     copy.hidden = true;
     confidence.hidden = true;
+    modelName.textContent = "";
+    model.hidden = true;
     const token = tokenInput.value.trim();
     const diff = diffInput.value;
     if (!token) {
@@ -117,6 +121,8 @@
       message.textContent = findings[0];
       message.hidden = false;
       copy.hidden = typeof navigator.clipboard?.writeText !== "function";
+      modelName.textContent = (typeof result.Model === "string" && result.Model.trim()) || "Not reported";
+      model.hidden = false;
       showConfidence(envelope.confidence);
       status.textContent = "Message ready to review.";
     } catch {
