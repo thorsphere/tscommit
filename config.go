@@ -8,6 +8,7 @@ package tscommit
 
 // Import packages
 import (
+	"os"      // Import the os package for environment configuration.
 	"strings" // Import the strings package for whitespace trimming.
 	"time"    // Import the time package for timeout settings.
 
@@ -22,12 +23,16 @@ const (
 	// MaxGenerateDuration is the worst-case wall-clock budget for a single
 	// Generate call across all retry attempts.
 	MaxGenerateDuration        = maxGenAttempts * DefaultTimeout
-	defaultModel               = "google/gemini-4-hydrogen" // The default model identifier.
-	defaultMaxCompletionTokens = 16000                      // The default cap on generated tokens.
-	defaultReasoningEffort     = "low"                      // The default reasoning effort level.
-	maxGenAttempts             = 2                          // The maximum number of provider calls per message (1 initial + retries with feedback).
-	minConfidence              = 0.0                        // The minimum allowed confidence score.
-	maxConfidence              = 1.0                        // The maximum allowed confidence score.
+	defaultMaxCompletionTokens = 16000 // The default cap on generated tokens.
+	maxGenAttempts             = 2     // The maximum number of provider calls per message (1 initial + retries with feedback).
+	minConfidence              = 0.0   // The minimum allowed confidence score.
+	maxConfidence              = 1.0   // The maximum allowed confidence score.
+)
+
+// The environment variable names for model configuration.
+const (
+	modelEnv           = "MODEL"            // The model identifier setting.
+	reasoningEffortEnv = "REASONING_EFFORT" // The reasoning effort setting.
 )
 
 // Config carries the AI provider settings used for commit message
@@ -39,13 +44,14 @@ type Config struct {
 	reasoningEffort string // The reasoning effort level passed to the AI provider.
 }
 
-// NewConfig returns a Config populated with the package defaults: the
-// default model identifier and the default reasoning effort level.
+// NewConfig returns a Config populated from MODEL and
+// REASONING_EFFORT, with surrounding whitespace trimmed. Missing or
+// blank settings remain empty and must be set before calling NewGenerator.
 func NewConfig() *Config {
-	// Initialize a configuration with the package defaults.
+	// Read the model settings without supplying fallback values.
 	return &Config{
-		model:           defaultModel,
-		reasoningEffort: defaultReasoningEffort,
+		model:           strings.TrimSpace(os.Getenv(modelEnv)),
+		reasoningEffort: strings.TrimSpace(os.Getenv(reasoningEffortEnv)),
 	}
 }
 
@@ -63,7 +69,7 @@ func (cfg *Config) WithModel(model string) *Config {
 
 // WithReasoningEffort sets the reasoning effort level to effort, trimmed of
 // leading and trailing whitespace, and returns cfg. An empty effort clears
-// the level so the provider default applies. It is a no-op returning nil
+// the level and prevents generator construction. It is a no-op returning nil
 // when cfg is nil.
 func (cfg *Config) WithReasoningEffort(effort string) *Config {
 	// Set the reasoning effort level if cfg is not nil.
@@ -86,8 +92,7 @@ func (cfg *Config) Model() string {
 }
 
 // ReasoningEffort returns the configured reasoning effort level, or an
-// empty string when cfg is nil. An empty level means the provider default
-// applies.
+// empty string when cfg is nil.
 func (cfg *Config) ReasoningEffort() string {
 	// Return an empty string if cfg is nil.
 	if cfg == nil {
@@ -104,6 +109,16 @@ func newClient(cfg *Config) (*tsaiclient.Client, error) {
 	// Return an error if the configuration is nil.
 	if cfg == nil {
 		return nil, tserr.Empty("config")
+	}
+	// Require a model identifier instead of relying on a provider default.
+	if cfg.model == "" {
+		// Name the environment variable that supplies the model.
+		return nil, tserr.Empty(modelEnv)
+	}
+	// Require an explicit reasoning effort so it is never omitted.
+	if cfg.reasoningEffort == "" {
+		// Name the environment variable that supplies the reasoning effort.
+		return nil, tserr.Empty(reasoningEffortEnv)
 	}
 	// Build the model configuration from the configured model identifier.
 	aiCfg, err := tsaiclient.NewConfig(cfg.model)
