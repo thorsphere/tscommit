@@ -15,6 +15,7 @@ import (
 	"fmt"           // Import the fmt package for formatting confidence values.
 	"math"          // Import the math package for floating-point checks.
 	"strings"       // Import the strings package for string manipulation.
+	"time"          // Import the time package for completion durations.
 
 	"github.com/thorsphere/tsaiclient" // Import the tsaiclient package for AI client interactions.
 	"github.com/thorsphere/tserr"      // Import the tserr package for error handling.
@@ -32,9 +33,8 @@ var completeChat = func(ctx context.Context, client *tsaiclient.Client, req *tsa
 // It attempts up to maxGenAttempts times, feeding message-format validation
 // failures, truncation, and malformed JSON back to the model between attempts
 // while failing immediately on provider errors and other envelope violations.
-// Usage accumulates across every completed attempt
-// because each attempt is billed by the provider, and Model
-// records the serving model of the accepted attempt, falling back to the
+// Usage and Elapsed accumulate across all attempts. Model records
+// the serving model of the accepted attempt, falling back to the
 // latest non-empty reported model. The sessionID is attached to every request
 // so retries and repeated invocations for the same diff share one provider
 // endpoint and prompt cache. It returns a zero result and an error if any
@@ -44,6 +44,8 @@ func genMessage(ctx context.Context, client *tsaiclient.Client, diff string, ses
 	prompt := buildPrompt(diff)
 	// Track all reported usage across attempts.
 	var usage tsaiclient.Usage
+	// Track the sum of completion durations across attempts.
+	var elapsed time.Duration
 	// Track the most recently reported non-empty serving model identifier.
 	var model string
 	// Attempt generation up to maxGenAttempts times.
@@ -59,6 +61,8 @@ func genMessage(ctx context.Context, client *tsaiclient.Client, diff string, ses
 		req = req.WithSessionID(sessionID)
 		// Call the provider to produce and decode a structured commit envelope.
 		res, err := completeChat(ctx, client, req)
+		// Count the completion duration even if the returned envelope cannot be used.
+		elapsed += res.Elapsed
 		// Accumulate the prompt tokens reported for this attempt.
 		usage.PromptTokens += res.Usage.PromptTokens
 		// Accumulate the completion tokens reported for this attempt.
@@ -107,6 +111,8 @@ func genMessage(ctx context.Context, client *tsaiclient.Client, diff string, ses
 			res.Model = model
 			// Replace the accepted attempt's usage with totals for the request.
 			res.Usage = usage
+			// Replace the accepted attempt's duration with total completion time.
+			res.Elapsed = elapsed
 			// Return the accepted result with its accumulated completion metadata.
 			return res, nil
 		}
