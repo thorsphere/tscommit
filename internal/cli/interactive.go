@@ -254,7 +254,7 @@ func diffInfo(diff string) (diffChars int, truncated bool) {
 // formatSummary returns the single-line generation summary header for params:
 // the diff character count with an optional truncation indicator, the serving
 // model with configured reasoning effort in parentheses, billed tokens, and
-// cost in USD.
+// cost in USD, followed by the total completion duration when available.
 func formatSummary(params promptParams) string {
 	// Include the truncation tag only when the staged diff was truncated.
 	truncTag := ""
@@ -279,9 +279,15 @@ func formatSummary(params promptParams) string {
 	}
 	// Render the cost in USD without scientific notation.
 	cost := "$" + strconv.FormatFloat(params.Message.Usage.Cost, 'f', -1, 64)
-	// Assemble and return the compact summary header line with the reasoning
-	// effort in parentheses after the model name.
-	return fmt.Sprintf("Diff: %d%s chars | Model: %s (%s) | Tokens: %d | Cost: %s", params.DiffChars, truncTag, model, effort, params.Message.Usage.TotalTokens, cost)
+	// Assemble the compact summary header with the reasoning effort after the model name.
+	summary := fmt.Sprintf("Diff: %d%s chars | Model: %s (%s) | Tokens: %d | Cost: %s", params.DiffChars, truncTag, model, effort, params.Message.Usage.TotalTokens, cost)
+	// Omit elapsed time if an older service did not report it.
+	if params.Message.Elapsed > 0 {
+		// Append the reported duration with human-readable units.
+		summary += " | Elapsed: " + params.Message.Elapsed.String()
+	}
+	// Return the summary with all available generation metadata.
+	return summary
 }
 
 // showCandidate displays the candidate from params, its AI metadata when
