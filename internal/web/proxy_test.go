@@ -75,8 +75,9 @@ func TestProxyGeneration(t *testing.T) {
 		upErr      error    // The transport error to simulate when non-nil.
 		wantStatus int      // The expected frontend status.
 		wantModel  string   // The expected model identifier in a successful response.
+		wantFields []string // The additional JSON metadata expected in the browser response.
 	}{
-		{name: "success with model", upStatus: 200, upBody: `{"Envelope":{"findings":["feat(web): add frontend"],"confidence":0.9},"Model":"provider/model"}`, wantStatus: 200, wantModel: "provider/model"},
+		{name: "success with generation metadata", upStatus: 200, upBody: `{"Envelope":{"findings":["feat(web): add frontend"],"confidence":0.9},"Model":"provider/model","ReasoningEffort":"low","Usage":{"TotalTokens":412,"Cost":0.00031},"Elapsed":2400000000}`, wantStatus: 200, wantModel: "provider/model", wantFields: []string{`"ReasoningEffort":"low"`, `"TotalTokens":412`, `"Cost":0.00031`, `"Elapsed":2400000000`}},
 		{name: "success without model", upStatus: 200, upBody: valid, wantStatus: 200},
 		{name: "exact limit", body: strings.Repeat(" ", api.MaxBodyBytes-len(body)) + body, upStatus: 200, upBody: valid, wantStatus: 200},
 		{name: "missing token", auth: []string{}, wantStatus: 401},
@@ -233,6 +234,13 @@ func TestProxyGeneration(t *testing.T) {
 				if !strings.Contains(w.Body.String(), fmt.Sprintf(`"Model":%q`, tc.wantModel)) {
 					// Report the unexpected model metadata.
 					t.Errorf("response %s does not contain model %q", w.Body.String(), tc.wantModel)
+				}
+				// Check that browser summary fields survive proxy decoding and encoding.
+				for _, field := range tc.wantFields {
+					// Report any metadata lost in forwarding.
+					if !strings.Contains(w.Body.String(), field) {
+						t.Errorf("response %s does not contain %s", w.Body.String(), field)
+					}
 				}
 			}
 			// Reject leaks in client-visible error bodies.
