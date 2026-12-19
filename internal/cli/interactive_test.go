@@ -16,6 +16,7 @@ import (
 	"slices"  // Import the slices package for slice comparison.
 	"strings" // Import the strings package for string containment checks.
 	"testing" // Import the testing package for unit tests.
+	"time"    // Import the time package for completion duration fixtures.
 
 	"github.com/thorsphere/lpcli"                 // Import the lpcli package for command-line interface testing.
 	"github.com/thorsphere/tsaiclient"            // Import the tsaiclient package for the result type.
@@ -160,6 +161,7 @@ func okGen(text string, confidence float64) genTurn {
 		Model:           "google/gemini-4-hydrogen",
 		ReasoningEffort: "low",
 		Usage:           tsaiclient.Usage{TotalTokens: 320, Cost: 0.0025},
+		Elapsed:         2400 * time.Millisecond,
 	}}
 }
 
@@ -266,7 +268,7 @@ func TestRunContext(t *testing.T) {
 			wantCommits: []string{firstMsg},
 			wantCalls:   1,
 			wantConfCnt: 1,
-			wantOutText: "Diff: 33 chars | Model: google/gemini-4-hydrogen (low) | Tokens: 320 | Cost: $0.0025",
+			wantOutText: "Diff: 33 chars | Model: google/gemini-4-hydrogen (low) | Tokens: 320 | Cost: $0.0025 | Elapsed: 2.4s",
 			input:       "y\n",
 		},
 		{
@@ -304,7 +306,7 @@ func TestRunContext(t *testing.T) {
 			wantCommits: []string{firstMsg},
 			wantCalls:   1,
 			wantConfCnt: 1,
-			wantOutText: "Diff: 100000 (Truncated) chars | Model: google/gemini-4-hydrogen (low) | Tokens: 320 | Cost: $0.0025",
+			wantOutText: "Diff: 100000 (Truncated) chars | Model: google/gemini-4-hydrogen (low) | Tokens: 320 | Cost: $0.0025 | Elapsed: 2.4s",
 		},
 		{
 			name:        "enter accepts the default choice",
