@@ -85,18 +85,19 @@ func TestWebRoutes(t *testing.T) {
 		{"page", http.MethodGet, "/", http.StatusOK, "text/html; charset=utf-8", []string{
 			`data-endpoint="` + api.GeneratePath + `"`, `data-max-bytes="` + strconv.Itoa(api.MaxBodyBytes) + `"`,
 			`href="/assets/app.css"`, `src="/assets/app.js"`, `type="password"`,
-			`<p id="generation-details" class="hint" hidden></p>`,
+			`<dl id="generation-details" aria-label="Generation statistics" hidden></dl>`,
 			`id="confidence" class="confidence" hidden`, `id="confidence-score"`,
 			`<meter id="confidence-meter" min="0" max="1"`, `aria-describedby="confidence-detail"`,
 		}},
 		{"page HEAD", http.MethodHead, "/", http.StatusOK, "text/html; charset=utf-8", nil},
 		{"stylesheet", http.MethodGet, "/assets/app.css", http.StatusOK, "text/css; charset=utf-8", []string{
 			"color-scheme:", `data-tier="very-low"`, `data-tier="low"`, `data-tier="moderate"`, `data-tier="high"`,
+			"#generation-details:not([hidden])", "flex-wrap: wrap", "font-variant-numeric: tabular-nums", "text-overflow: ellipsis",
 		}},
 		{"stylesheet HEAD", http.MethodHead, "/assets/app.css", http.StatusOK, "text/css; charset=utf-8", nil},
 		{"script", http.MethodGet, "/assets/app.js", http.StatusOK, "text/javascript; charset=utf-8", []string{
 			"form.dataset.endpoint", "envelope?.findings", "showConfidence(envelope.confidence)",
-			"generationDetails.textContent = formatSummary(diff, result)",
+			"renderGenerationStats(diff, result)", "generationDetails.replaceChildren(...items)", "modelName.title = model",
 		}},
 		{"script HEAD", http.MethodHead, "/assets/app.js", http.StatusOK, "text/javascript; charset=utf-8", nil},
 		{"old stylesheet route absent", http.MethodGet, "/assets/commit.css", http.StatusNotFound, "", nil},
