@@ -6,15 +6,16 @@
 
 package tscommit_test
 
-// Imports for testing.
+// Import packages
 import (
-	"context" // Import the context package for context handling.
-	"errors"  // Import the errors package for error handling.
-	"fmt"     // Import the fmt package for formatting quoted values in failures.
-	"math"    // Import the math package for NaN and infinity test values.
-	"slices"  // Import the slices package for comparing findings.
-	"strings" // Import the strings package for string handling.
-	"testing" // Import the testing package for unit tests.
+	"context"       // Import the context package for context handling.
+	"encoding/json" // Import the json package for real decoder error fixtures.
+	"errors"        // Import the errors package for error handling.
+	"fmt"           // Import the fmt package for formatting quoted values in failures.
+	"math"          // Import the math package for NaN and infinity test values.
+	"slices"        // Import the slices package for comparing findings.
+	"strings"       // Import the strings package for string handling.
+	"testing"       // Import the testing package for unit tests.
 
 	"github.com/thorsphere/tsaiclient" // Import the tsaiclient package for AI client interactions.
 	"github.com/thorsphere/tscommit"   // Import the tscommit package under test.
@@ -38,9 +39,32 @@ func expectedResult(text string, confidence float64, model string, usage tsaicli
 
 // TestGenMessage tests genMessage: first-attempt acceptance, wrapper
 // cleaning, retry with validation feedback, retry with truncation feedback,
-// exhaustion, non-retryable empty content, envelope contract failures, and
-// provider/decode failure.
+// retry after a JSON syntax error, exhaustion, and non-retryable failures.
 func TestGenMessage(t *testing.T) {
+	// Reproduce the model's double-escaped quote failure with Go's JSON decoder.
+	var envelope tsaiclient.Envelope
+	syntaxErr := json.Unmarshal([]byte(`{"findings":["Remove the \\"en\\" locale"],"confidence":0.75}`), &envelope)
+	// Stop if the fixture no longer produces a decoder error.
+	if syntaxErr == nil {
+		t.Fatal(tserr.NilFailed("decode malformed JSON"))
+	}
+	// Mirror the operation wrapper and metadata returned by tsaiclient.CompleteJSON.
+	malformed := chatTurn{
+		err: tserr.Op(&tserr.OpArgs{Op: "decode envelope", Fn: "OpenRouter", Err: syntaxErr}),
+		res: tsaiclient.JSONResult{Model: "m1", Usage: tsaiclient.Usage{PromptTokens: 10, CompletionTokens: 5, ReasoningTokens: 2, TotalTokens: 15, Cost: 0.125}},
+	}
+	// Capture a syntax error unrelated to escaping: a missing comma between fields.
+	missingCommaErr := json.Unmarshal([]byte(`{"findings":["fix(locale): remove override"] "confidence":0.75}`), &envelope)
+	// Stop if the fixture no longer produces a decoder error.
+	if missingCommaErr == nil {
+		t.Fatal(tserr.NilFailed("decode JSON with a missing comma"))
+	}
+	// Capture the distinct decoder error for a valid JSON object with incorrect field types.
+	typeErr := json.Unmarshal([]byte(`{"findings":"text","confidence":0.75}`), &envelope)
+	// Stop if the fixture no longer produces a type error.
+	if typeErr == nil {
+		t.Fatal(tserr.NilFailed("decode JSON with wrong field types"))
+	}
 	// Define the test cases.
 	cases := []struct {
 		name        string                // The scenario name.
@@ -49,6 +73,7 @@ func TestGenMessage(t *testing.T) {
 		wantErr     bool                  // Whether an error is expected.
 		wantErrText string                // Text the error must contain.
 		wantCalls   int                   // The expected number of provider calls.
+		wantJSONFix bool                  // Whether the retry prompt must request valid JSON.
 	}{
 		{
 			name:      "valid on first attempt",
@@ -122,6 +147,39 @@ func TestGenMessage(t *testing.T) {
 			want: expectedResult("feat(login): add login", 0.95, "google/gemini-4-hydrogen-001",
 				tsaiclient.Usage{PromptTokens: 210, CompletionTokens: 60, ReasoningTokens: 30, TotalTokens: 270, Cost: 0.375}),
 			wantCalls: 2,
+		},
+		{
+			name:   "retry after malformed JSON keeps failed attempt metadata",
+			script: []chatTurn{malformed, okTurnMeta(`fix(locale): remove "en" override`, 0.9, "", 20, 0.25)},
+			want: expectedResult(`fix(locale): remove "en" override`, 0.9, "m1",
+				tsaiclient.Usage{PromptTokens: 10, CompletionTokens: 5, ReasoningTokens: 2, TotalTokens: 35, Cost: 0.375}),
+			wantCalls:   2,
+			wantJSONFix: true,
+		},
+		{
+			name: "retry after a missing JSON comma",
+			script: []chatTurn{
+				{err: tserr.Op(&tserr.OpArgs{Op: "decode envelope", Fn: "OpenRouter", Err: missingCommaErr})},
+				okTurn("fix(locale): remove override", 0.9),
+			},
+			want:        expectedResult("fix(locale): remove override", 0.9, "", tsaiclient.Usage{}),
+			wantCalls:   2,
+			wantJSONFix: true,
+		},
+		{
+			name:        "malformed JSON exhausts the retry budget",
+			script:      []chatTurn{malformed, malformed},
+			wantErr:     true,
+			wantErrText: "invalid character 'e' after array element",
+			wantCalls:   2,
+			wantJSONFix: true,
+		},
+		{
+			name:        "JSON retry shares the commit format retry budget",
+			script:      []chatTurn{okTurn("wip(login): x", 0.4), malformed},
+			wantErr:     true,
+			wantErrText: "decode envelope",
+			wantCalls:   2,
 		},
 		{
 			name: "retry after truncation",
@@ -233,10 +291,24 @@ func TestGenMessage(t *testing.T) {
 			wantCalls:   1,
 		},
 		{
-			name:        "provider or decode failure is not retried",
+			name:        "untyped decode failure is not retried",
 			script:      []chatTurn{{err: errors.New("decode envelope failed: invalid character")}},
 			wantErr:     true,
 			wantErrText: "decode envelope",
+			wantCalls:   1,
+		},
+		{
+			name:        "wrong JSON field type is not retried",
+			script:      []chatTurn{{err: tserr.Op(&tserr.OpArgs{Op: "decode envelope", Fn: "OpenRouter", Err: typeErr})}},
+			wantErr:     true,
+			wantErrText: "cannot unmarshal",
+			wantCalls:   1,
+		},
+		{
+			name:        "malformed provider response is not retried",
+			script:      []chatTurn{{err: tserr.Op(&tserr.OpArgs{Op: "unmarshal response", Fn: "OpenRouter", Err: syntaxErr})}},
+			wantErr:     true,
+			wantErrText: "unmarshal response",
 			wantCalls:   1,
 		},
 	}
@@ -250,9 +322,13 @@ func TestGenMessage(t *testing.T) {
 			// Generate the message; the nil client is never reached because
 			// the seam intercepts the only call site.
 			got, err := tscommit.GenMessage(context.Background(), nil, "diff --git a/x b/x", "session-42")
-			// If the error state doesn't match, fail the test.
-			if (err != nil) != tc.wantErr {
-				t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "genMessage error", Actual: fmt.Sprintf("%v", err != nil), Want: fmt.Sprintf("%v", tc.wantErr)}))
+			// Fail if an expected error is missing.
+			if tc.wantErr && err == nil {
+				t.Error(tserr.NilFailed("genMessage"))
+			}
+			// Fail if an unexpected error is present.
+			if !tc.wantErr && err != nil {
+				t.Error(tserr.NilExpected(&tserr.NilExpectedArgs{Op: "genMessage", Err: err}))
 			}
 			// Compare the result, including the zero value expected on failure.
 			if !equalResult(got, tc.want) {
@@ -266,9 +342,22 @@ func TestGenMessage(t *testing.T) {
 			if tc.wantErrText != "" && err != nil && !strings.Contains(err.Error(), tc.wantErrText) {
 				t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "genMessage error text", Actual: err.Error(), Want: tc.wantErrText}))
 			}
-			// If no request carried the sticky session ID, fail the test.
-			if len(fake.reqs) > 0 && !strings.Contains(fake.reqs[0], "session-42") {
-				t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "session ID", Actual: fake.reqs[0], Want: "request carrying session-42"}))
+			// Check what is sent on each attempt, including any retry feedback.
+			for i, req := range fake.reqs {
+				// Reject a request without the original diff or session ID.
+				if !strings.Contains(req, "diff --git a/x b/x") || sessionIDFrom(t, req) != "session-42" {
+					t.Errorf("request must preserve the diff and session ID: %s", req)
+				}
+				// Expect the JSON correction only on the second attempt of a JSON retry.
+				wantCorrection := i == 1 && tc.wantJSONFix
+				// Require the same general correction regardless of the syntax error.
+				if strings.Contains(req, "Your previous reply was not valid JSON. Regenerate and return ONLY one valid JSON object matching the required output format.") != wantCorrection {
+					t.Errorf("unexpected JSON correction on attempt %d: %s", i+1, req)
+				}
+				// Ensure the correction does not repeat the malformed reply or nested diagnostic.
+				if strings.Contains(req, "Remove the ") || strings.Contains(req, "decode envelope OpenRouter failed") {
+					t.Errorf("request echoed malformed output or a nested diagnostic: %s", req)
+				}
 			}
 		})
 	}
