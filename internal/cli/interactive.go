@@ -13,6 +13,7 @@ import (
 	"regexp"       // Import the regexp package for matching breaking change footers.
 	"strconv"      // Import the strconv package for formatting floating-point cost values.
 	"strings"      // Import the strings package for string trimming and formatting.
+	"time"         // Import the time package for rounding elapsed durations.
 	"unicode/utf8" // Import the utf8 package for counting characters (runes) in diffs.
 
 	"github.com/thorsphere/lpcli"                 // Import the lpcli package for interactive prompting.
@@ -282,9 +283,23 @@ func formatSummary(params promptParams) string {
 	// Assemble the compact summary header with the reasoning effort after the model name.
 	summary := fmt.Sprintf("Diff: %d%s chars | Model: %s (%s) | Tokens: %d | Cost: %s", params.DiffChars, truncTag, model, effort, params.Message.Usage.TotalTokens, cost)
 	// Omit elapsed time if an older service did not report it.
-	if params.Message.Elapsed > 0 {
-		// Append the reported duration with human-readable units.
-		summary += " | Elapsed: " + params.Message.Elapsed.String()
+	if elapsed := params.Message.Elapsed; elapsed > 0 {
+		// Round to at most one fractional digit in the unit used by Duration.String.
+		switch {
+		case elapsed >= time.Second:
+			// Round the seconds component to tenths of a second.
+			elapsed = elapsed.Round(time.Second / 10)
+			// Drop excess precision if rounding saturated at the maximum duration.
+			elapsed = elapsed.Truncate(time.Second / 10)
+		case elapsed >= time.Millisecond:
+			// Round to tenths of a millisecond.
+			elapsed = elapsed.Round(time.Millisecond / 10)
+		case elapsed >= time.Microsecond:
+			// Round to tenths of a microsecond; nanoseconds already use whole numbers.
+			elapsed = elapsed.Round(time.Microsecond / 10)
+		}
+		// Append the rounded duration with human-readable units.
+		summary += " | Elapsed: " + elapsed.String()
 	}
 	// Return the summary with all available generation metadata.
 	return summary
