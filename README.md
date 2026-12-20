@@ -114,7 +114,8 @@ git add -A
 ```
 
 Below 75% confidence, you will see the generation summary and the generated
-message, and be asked what to do:
+message, and be asked what to do. Elapsed time is rounded to at most one
+fractional digit:
 
 ```sh
 Diff: 1420 chars | Model: google/gemini-4-hydrogen (low) | Tokens: 412 | Cost: $0.00031 | Elapsed: 2.4s
