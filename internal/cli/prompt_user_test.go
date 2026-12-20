@@ -409,7 +409,7 @@ func TestFormatSummary(t *testing.T) {
 			name:      "full metadata without truncation",
 			diffChars: 1420,
 			truncated: false,
-			res:       tsaiclient.JSONResult{Model: "google/gemini-4-hydrogen", ReasoningEffort: "high", Usage: tsaiclient.Usage{TotalTokens: 320, Cost: 0.0025}, Elapsed: 2400 * time.Millisecond},
+			res:       tsaiclient.JSONResult{Model: "google/gemini-4-hydrogen", ReasoningEffort: "high", Usage: tsaiclient.Usage{TotalTokens: 320, Cost: 0.0025}, Elapsed: 2378 * time.Millisecond},
 			want:      "Diff: 1420 chars | Model: google/gemini-4-hydrogen (high) | Tokens: 320 | Cost: $0.0025 | Elapsed: 2.4s",
 		},
 		{
@@ -418,6 +418,21 @@ func TestFormatSummary(t *testing.T) {
 			truncated: true,
 			res:       tsaiclient.JSONResult{Model: "openai/gpt-5", ReasoningEffort: "low", Usage: tsaiclient.Usage{TotalTokens: 1500, Cost: 0.015}, Elapsed: 850 * time.Millisecond},
 			want:      "Diff: 100000 (Truncated) chars | Model: openai/gpt-5 (low) | Tokens: 1500 | Cost: $0.015 | Elapsed: 850ms",
+		},
+		{
+			name: "elapsed rounds fractional milliseconds",
+			res:  tsaiclient.JSONResult{Elapsed: 850678 * time.Microsecond},
+			want: "Diff: 0 chars | Model: n/a (n/a) | Tokens: 0 | Cost: $0 | Elapsed: 850.7ms",
+		},
+		{
+			name: "elapsed rounds fractional microseconds",
+			res:  tsaiclient.JSONResult{Elapsed: 1234 * time.Nanosecond},
+			want: "Diff: 0 chars | Model: n/a (n/a) | Tokens: 0 | Cost: $0 | Elapsed: 1.2µs",
+		},
+		{
+			name: "elapsed preserves whole nanoseconds",
+			res:  tsaiclient.JSONResult{Elapsed: 42 * time.Nanosecond},
+			want: "Diff: 0 chars | Model: n/a (n/a) | Tokens: 0 | Cost: $0 | Elapsed: 42ns",
 		},
 		{
 			name:      "unreported metadata uses n/a and zero cost and omits elapsed",
