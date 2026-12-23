@@ -15,10 +15,11 @@ import (
 	"io"            // Import the io package for bounded body reads.
 	"mime"          // Import the mime package to check the incoming media type.
 	"net/http"      // Import the net/http package for requests and responses.
+	"net/url"       // Import the net/url package to validate Origin headers.
 	"os"            // Import the os package to identify net/os timeouts.
-	"strings"       // Import the strings package to parse bearer credentials and validate results.
+	"strings"       // Import the strings package to validate results and compare hosts.
 
-	"github.com/thorsphere/lpsrv"                 // Import the lpsrv package for bearer token validation.
+	"github.com/thorsphere/lpsrv"                 // Import the lpsrv package for JSON response writing.
 	"github.com/thorsphere/tsaiclient"            // Import the tsaiclient package for the upstream response contract.
 	"github.com/thorsphere/tscommit/internal/api" // Import the api package for the request size limit.
 	"github.com/thorsphere/tslog"                 // Import the tslog package for sanitized diagnostics.
@@ -39,39 +40,41 @@ var upstreamClient = &http.Client{
 // sendRequest forwards a request to the API. Tests replace it to avoid external HTTP calls.
 var sendRequest = upstreamClient.Do
 
-// extractBearerToken parses a single RFC 6750 Bearer credential from h and
-// validates its token syntax, returning the token or false if absent,
-// duplicated, or invalid.
-func extractBearerToken(h http.Header) (string, bool) {
-	// Read all credential values to reject ambiguous requests.
-	credentials := h.Values("Authorization")
-	// Require exactly one Authorization header.
-	if len(credentials) != 1 {
-		// Reject missing or duplicated authorization headers.
-		return "", false
+// isSameOriginRequest reports whether r carries same-origin Fetch Metadata or
+// an Origin header matching the request host.
+func isSameOriginRequest(r *http.Request) bool {
+	// Read browser CSRF protection headers.
+	fetchSite := r.Header.Get("Sec-Fetch-Site")
+	origin := r.Header.Get("Origin")
+	// Fail closed when neither Fetch Metadata nor Origin is present.
+	if fetchSite == "" && origin == "" {
+		// Reject requests without same-origin browser metadata.
+		return false
 	}
-	// Separate the scheme from the credential value.
-	scheme, value, found := strings.Cut(credentials[0], " ")
-	// Treat the authorization scheme as case insensitive.
-	if !found || !strings.EqualFold(scheme, "Bearer") {
-		// Reject non-Bearer schemes or headers without a separator.
-		return "", false
+	// Reject requests marked as cross-site or same-site by Fetch Metadata.
+	if fetchSite != "" && fetchSite != "same-origin" {
+		// Reject non-same-origin requests.
+		return false
 	}
-	// Normalize additional spaces between the scheme and credential.
-	token := strings.TrimLeft(value, " ")
-	// Validate token syntax locally before making any outbound call.
-	if err := lpsrv.ValidateBearerToken(token); err != nil {
-		// Reject malformed bearer tokens.
-		return "", false
+	// Validate the Origin header against the request host when present.
+	if origin != "" {
+		// Parse the supplied Origin value without echoing it.
+		u, err := url.Parse(origin)
+		// Require a bare HTTP/HTTPS origin matching r.Host.
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || !strings.EqualFold(u.Host, r.Host) {
+			// Reject mismatched or malformed origins.
+			return false
+		}
 	}
-	// Return the validated bearer token.
-	return token, true
+	// Allow the verified same-origin request.
+	return true
 }
 
-// proxyGeneration returns a handler that relays one generation request to endpoint
-// without exposing upstream headers or error bodies to the browser.
-func proxyGeneration(endpoint string) http.HandlerFunc {
-	// Return a handler bound to the configured API endpoint.
+// proxyGeneration returns a handler that relays one authenticated generation
+// request to endpoint using the server-side apiToken without exposing upstream
+// headers, credentials, or error bodies to the browser.
+func proxyGeneration(endpoint, apiToken string) http.HandlerFunc {
+	// Return a handler bound to the configured API endpoint and server-side token.
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Do not cache generated messages or authorization failures.
 		w.Header().Set("Cache-Control", "no-store")
@@ -79,14 +82,10 @@ func proxyGeneration(endpoint string) http.HandlerFunc {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		// Suppress Referer headers on any response handling.
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		// Extract and validate a single Bearer token locally.
-		token, ok := extractBearerToken(r.Header)
-		// Reject missing or invalid bearer credentials without making an outbound call.
-		if !ok {
-			// Advertise the authentication scheme expected by the frontend.
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			// Return a generic challenge without the supplied token.
-			http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
+		// Enforce same-origin CSRF checks before reading the request body.
+		if !isSameOriginRequest(r) {
+			// Reject cross-site or metadata-less generation requests.
+			http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 			// Stop before reading the request body.
 			return
 		}
@@ -124,8 +123,8 @@ func proxyGeneration(endpoint string) http.HandlerFunc {
 			// Stop before calling the API.
 			return
 		}
-		// Forward only the credential, expected request content type, and JSON accept header.
-		req.Header.Set("Authorization", "Bearer "+token)
+		// Forward only the server-side credential, expected request content type, and JSON accept header.
+		req.Header.Set("Authorization", "Bearer "+apiToken)
 		// Identify the request body as JSON.
 		req.Header.Set("Content-Type", "application/json")
 		// Advertise that the proxy expects a JSON response.
@@ -150,10 +149,12 @@ func proxyGeneration(endpoint string) http.HandlerFunc {
 		// Relay selected API failures without exposing its body or headers.
 		switch res.StatusCode {
 		case http.StatusUnauthorized:
-			// Preserve the Bearer challenge without trusting the upstream header.
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			// Use the same sanitized response handling as other recognized errors.
-			fallthrough
+			// Log a sanitized warning because upstream auth is a server-side configuration issue.
+			tslog.Warn("upstream commit API rejected server bearer token")
+			// Map unexpected upstream 401 to 502 Bad Gateway rather than blaming the browser user.
+			http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
+			// Stop before reading the upstream error body.
+			return
 		case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusGatewayTimeout:
 			// Report the recognized API failure using standard status text.
 			http.Error(w, http.StatusText(res.StatusCode), res.StatusCode)
