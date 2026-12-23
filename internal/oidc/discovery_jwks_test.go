@@ -62,7 +62,7 @@ func TestDiscoveryCache(t *testing.T) {
 	}{
 		{name: "valid document is cached", ctx: context.Background(), status: http.StatusOK, body: validDoc, wantCalls: 1},
 		{name: "nil context rejected", ctx: nil, status: http.StatusOK, body: validDoc, wantErr: true, wantCalls: 0},
-		{name: "transport error", ctx: context.Background(), sendErr: errors.New("secret-url-failure"), wantErr: true, wantCalls: 6},
+		{name: "transport error", ctx: context.Background(), sendErr: errors.New("secret-url-failure"), wantErr: true, wantCalls: 16},
 		{name: "non-200 status", ctx: context.Background(), status: http.StatusFound, body: "redirect", wantErr: true, wantCalls: 2},
 		{name: "oversized response", ctx: context.Background(), status: http.StatusOK, body: strings.Repeat("a", (1<<20)+1), wantErr: true, wantCalls: 2},
 		{name: "invalid JSON", ctx: context.Background(), status: http.StatusOK, body: "{", wantErr: true, wantCalls: 2},
@@ -174,13 +174,14 @@ func TestDiscoveryRetry(t *testing.T) {
 	}`
 	// Define retry scenarios across transient and non-transient failures.
 	cases := []struct {
-		name      string  // The scenario name.
-		statuses  []int   // The HTTP status sequence returned per attempt.
-		sendErrs  []error // Optional transport error sequence returned per attempt.
-		waitErr   error   // Optional error returned by retryWait.
-		wantErr   bool    // Whether discovery should fail.
-		wantCalls int     // The expected total HTTP calls.
-		wantWaits int     // The expected number of retry waits.
+		name      string        // The scenario name.
+		timeout   time.Duration // The total retry budget (zero uses default 30s).
+		statuses  []int         // The HTTP status sequence returned per attempt.
+		sendErrs  []error       // Optional transport error sequence returned per attempt.
+		waitErr   error         // Optional error returned by retryWait.
+		wantErr   bool          // Whether discovery should fail.
+		wantCalls int           // The expected total HTTP calls.
+		wantWaits int           // The expected number of retry waits.
 	}{
 		{
 			name:      "succeeds after two transient 502/503 responses",
@@ -196,11 +197,20 @@ func TestDiscoveryRetry(t *testing.T) {
 			wantWaits: 1,
 		},
 		{
-			name:      "fails after exhausting three transient 503 attempts",
+			name:      "fails after exhausting 5s budget on 503 responses",
+			timeout:   5 * time.Second,
 			statuses:  []int{http.StatusServiceUnavailable, http.StatusServiceUnavailable, http.StatusServiceUnavailable},
 			wantErr:   true,
 			wantCalls: 3,
 			wantWaits: 2,
+		},
+		{
+			name:      "single attempt when 1s budget leaves no room for backoff",
+			timeout:   1 * time.Second,
+			statuses:  []int{http.StatusServiceUnavailable},
+			wantErr:   true,
+			wantCalls: 1,
+			wantWaits: 0,
 		},
 		{
 			name:      "does not retry 404 client error",
@@ -244,6 +254,9 @@ func TestDiscoveryRetry(t *testing.T) {
 				return jsonResponse(status, validDoc), nil
 			}))
 			cache := oidc.NewTestDiscoveryCache(issuer)
+			if tc.timeout > 0 {
+				cache = oidc.NewTestDiscoveryCacheWithTimeout(issuer, tc.timeout)
+			}
 			_, err := cache.Get(context.Background())
 			if tc.wantErr && err == nil {
 				t.Fatal(tserr.NilFailed("DiscoveryCache.Get"))
