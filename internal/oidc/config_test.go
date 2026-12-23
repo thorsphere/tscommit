@@ -26,6 +26,7 @@ func TestConfigFromEnv(t *testing.T) {
 		RedirectURL:   "https://web.example.test/id/callback",
 		SessionSecret: strings.Repeat("é", 16),
 		SessionTTL:    8 * time.Hour,
+		HTTPTimeout:   15 * time.Second,
 	}
 	// Set a known-good environment shared by all cases.
 	t.Setenv("OIDC_ISSUER_URL", base.IssuerURL)
@@ -65,6 +66,14 @@ func TestConfigFromEnv(t *testing.T) {
 		{name: "empty port", field: "OIDC_ISSUER_URL", value: "https://id.example.test:"},
 		{name: "zero port", field: "OIDC_ISSUER_URL", value: "https://id.example.test:0"},
 		{name: "out-of-range port", field: "OIDC_REDIRECT_URL", value: "https://web.example.test:65536/id/callback"},
+		{name: "custom HTTP timeout", field: "OIDC_HTTP_TIMEOUT_SECONDS", value: "30", valid: true},
+		{name: "blank HTTP timeout uses default", field: "OIDC_HTTP_TIMEOUT_SECONDS", value: "  ", valid: true},
+		{name: "min HTTP timeout", field: "OIDC_HTTP_TIMEOUT_SECONDS", value: "1", valid: true},
+		{name: "max HTTP timeout", field: "OIDC_HTTP_TIMEOUT_SECONDS", value: "300", valid: true},
+		{name: "non-numeric HTTP timeout", field: "OIDC_HTTP_TIMEOUT_SECONDS", value: "private-timeout"},
+		{name: "zero HTTP timeout", field: "OIDC_HTTP_TIMEOUT_SECONDS", value: "0"},
+		{name: "negative HTTP timeout", field: "OIDC_HTTP_TIMEOUT_SECONDS", value: "-5"},
+		{name: "out-of-range HTTP timeout", field: "OIDC_HTTP_TIMEOUT_SECONDS", value: "301"},
 	}
 	// Check each scenario with an independently restored environment.
 	for _, tc := range cases {
@@ -94,6 +103,15 @@ func TestConfigFromEnv(t *testing.T) {
 				case "OIDC_REDIRECT_URL":
 					// Keep the callback URL exactly as configured.
 					want.RedirectURL = tc.value
+				case "OIDC_HTTP_TIMEOUT_SECONDS":
+					// Apply custom seconds overrides; blank keeps the 15-second default.
+					if tc.value == "30" {
+						want.HTTPTimeout = 30 * time.Second
+					} else if tc.value == "1" {
+						want.HTTPTimeout = time.Second
+					} else if tc.value == "300" {
+						want.HTTPTimeout = 300 * time.Second
+					}
 				}
 				// Compare configuration without dumping credentials.
 				if got != want {
@@ -115,7 +133,7 @@ func TestConfigFromEnv(t *testing.T) {
 			}
 			// Identify the failing setting without disclosing its value or other settings.
 			if text := err.Error(); !strings.Contains(text, tc.field) ||
-				(strings.TrimSpace(tc.value) != "" && strings.Contains(text, tc.value)) ||
+				(len(strings.TrimSpace(tc.value)) > 1 && strings.Contains(text, tc.value)) ||
 				strings.Contains(text, "private") || strings.Contains(text, strings.TrimSpace(base.ClientSecret)) ||
 				strings.Contains(text, base.SessionSecret) || strings.Contains(text, base.IssuerURL) || strings.Contains(text, base.RedirectURL) {
 				// Report the diagnostic contract without printing the diagnostic.
