@@ -46,6 +46,7 @@ func TestNewAuthenticator(t *testing.T) {
 		{name: "empty client secret", mutate: func(c *oidc.Config) { c.ClientSecret = " " }},
 		{name: "short session secret", mutate: func(c *oidc.Config) { c.SessionSecret = "short" }},
 		{name: "negative session TTL", mutate: func(c *oidc.Config) { c.SessionTTL = -time.Minute }},
+		{name: "negative HTTP timeout", mutate: func(c *oidc.Config) { c.HTTPTimeout = -time.Second }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
