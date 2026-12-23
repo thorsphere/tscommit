@@ -200,15 +200,22 @@
   signOut?.addEventListener("click", async () => {
     signOut.disabled = true;
     try {
-      await fetch("/auth/logout", {
+      const response = await fetch("/auth/logout", {
         method: "POST",
         mode: "same-origin",
         credentials: "same-origin",
         redirect: "error",
         cache: "no-store",
       });
-    } finally {
-      window.location.assign("/auth/login");
+      if (!response.ok) {
+        status.textContent = "Could not sign out. Try again.";
+        signOut.disabled = false;
+        return;
+      }
+      window.location.assign("/auth/signed-out");
+    } catch {
+      status.textContent = "Could not sign out. Check your connection and try again.";
+      signOut.disabled = false;
     }
   });
 
