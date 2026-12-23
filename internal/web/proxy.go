@@ -57,7 +57,9 @@ func isSameOriginRequest(r *http.Request) bool {
 		return false
 	}
 	// Validate the Origin header against the request host when present.
-	if origin != "" {
+	// Allow Origin: null only when Fetch Metadata confirms the request is same-origin,
+	// as Firefox sends Origin: null under Referrer-Policy: no-referrer.
+	if origin != "" && !(fetchSite == "same-origin" && strings.EqualFold(origin, "null")) {
 		// Parse the supplied Origin value without echoing it.
 		u, err := url.Parse(origin)
 		// Require a bare HTTP/HTTPS origin matching r.Host.
