@@ -15,16 +15,21 @@ import (
 	"strings"  // Import the strings package for checking the configured origin.
 	"time"     // Import the time package for timeout margins.
 
-	"github.com/thorsphere/lpsrv"                 // Import the lpsrv package for Cloud Run and health handling.
-	"github.com/thorsphere/tscommit"              // Import the tscommit package for the generation time budget.
-	"github.com/thorsphere/tscommit/internal/api" // Import the api package for the upstream generation path.
-	"github.com/thorsphere/tserr"                 // Import the tserr package for configuration errors.
+	"github.com/thorsphere/lpsrv"                  // Import the lpsrv package for Cloud Run and health handling.
+	"github.com/thorsphere/tscommit"               // Import the tscommit package for the generation time budget.
+	"github.com/thorsphere/tscommit/internal/api"  // Import the api package for the upstream generation path.
+	"github.com/thorsphere/tscommit/internal/oidc" // Import the oidc package for authentication handlers and middleware.
+	"github.com/thorsphere/tserr"                  // Import the tserr package for configuration errors.
 )
 
-// Frontend health route, environment variable, and request budgets.
+// Frontend health route, auth routes, environment variables, and request budgets.
 const (
 	healthPath     = "/web/healthz"                                // The frontend liveness endpoint on Cloud Run.
+	loginPath      = "/auth/login"                                 // The OIDC login initiation endpoint.
+	callbackPath   = "/id/callback"                                // The OIDC authorization callback endpoint.
+	logoutPath     = "/auth/logout"                                // The session logout endpoint.
 	serviceURLEnv  = "TSCOMMIT_SERVICE_URL"                        // The environment variable for the API origin.
+	apiTokenEnv    = "API_TOKEN"                                   // The environment variable for the server-side API bearer token.
 	upstreamTime   = tscommit.MaxGenerateDuration + 30*time.Second // The outbound deadline, above the API request budget.
 	requestTimeout = upstreamTime + 10*time.Second                 // The frontend budget, including forwarding overhead.
 )
@@ -70,9 +75,18 @@ func parseUpstreamEndpoint(origin string) (string, error) {
 	return u.String(), nil
 }
 
-// NewHandler returns the frontend routes for origin, or an error if the API
-// origin is invalid or the embedded page cannot be rendered.
-func NewHandler(origin string) (http.Handler, error) {
+// redirectToLogin responds with a non-cacheable redirect to the OIDC login route.
+func redirectToLogin(w http.ResponseWriter, r *http.Request) {
+	// Prevent caching of auth redirects.
+	w.Header().Set("Cache-Control", "no-store")
+	// Redirect unauthenticated page and asset requests to start login.
+	http.Redirect(w, r, loginPath, http.StatusFound)
+}
+
+// NewHandler returns the frontend routes for origin secured by auth and
+// backed by apiToken, or an error if any configuration argument is invalid or
+// the embedded page cannot be rendered.
+func NewHandler(origin, apiToken string, auth *oidc.Authenticator) (http.Handler, error) {
 	// Validate the upstream origin and build the target generation endpoint.
 	endpoint, err := parseUpstreamEndpoint(origin)
 	// Fail construction when the origin violates the transport or URL contract.
@@ -80,17 +94,31 @@ func NewHandler(origin string) (http.Handler, error) {
 		// Return the sanitized validation error.
 		return nil, err
 	}
+	// Validate the server-side API bearer token before exposing any route.
+	if err := lpsrv.ValidateBearerToken(apiToken); err != nil {
+		// Return the token validation error without echoing the token.
+		return nil, err
+	}
+	// Require an initialized OIDC authenticator so routes always fail closed.
+	if auth == nil {
+		// Report the missing authenticator dependency.
+		return nil, tserr.Empty("OIDC authenticator")
+	}
 	// Allocate a router isolated from the API server.
 	mux := http.NewServeMux()
-	// Install the embedded page and assets.
-	if err := registerWebRoutes(mux); err != nil {
+	// Install the embedded page and assets behind the session middleware.
+	if err := registerWebRoutes(mux, auth); err != nil {
 		// Do not serve a partial frontend.
 		return nil, err
 	}
-	// Register a local liveness probe that does not call the API.
+	// Register a local liveness probe that does not require authentication or call the API.
 	mux.Handle(healthPath, lpsrv.HealthHandler())
-	// Accept generation only via POST and only to the configured upstream.
-	mux.HandleFunc("POST "+api.GeneratePath, proxyGeneration(endpoint))
+	// Register the OIDC authentication lifecycle endpoints.
+	mux.HandleFunc("GET "+loginPath, auth.HandleLogin)
+	mux.HandleFunc("GET "+callbackPath, auth.HandleCallback)
+	mux.HandleFunc("POST "+logoutPath, auth.HandleLogout)
+	// Accept generation only via POST with a valid session, forwarding to the configured upstream.
+	mux.Handle("POST "+api.GeneratePath, auth.RequireSession(proxyGeneration(endpoint, apiToken), nil))
 	// Return the standalone frontend router.
 	return mux, nil
 }
@@ -109,8 +137,29 @@ func RunContext(ctx context.Context) error {
 		// Return the configuration failure.
 		return err
 	}
-	// Construct the routes without requiring any credential on the frontend.
-	handler, err := NewHandler(strings.TrimSpace(origin))
+	// Read the server-side API bearer token from the environment.
+	apiToken, err := lpsrv.RequireEnv(apiTokenEnv)
+	// Fail startup without a configured API token.
+	if err != nil {
+		// Return the configuration failure.
+		return err
+	}
+	// Load and validate OIDC configuration from the environment.
+	oidcCfg, err := oidc.ConfigFromEnv()
+	// Fail startup when any OIDC setting is missing or invalid.
+	if err != nil {
+		// Return the sanitized OIDC configuration failure.
+		return err
+	}
+	// Construct the OIDC authenticator before registering routes.
+	auth, err := oidc.NewAuthenticator(oidcCfg)
+	// Fail startup if the authenticator cannot be initialized.
+	if err != nil {
+		// Return the sanitized authenticator construction failure.
+		return err
+	}
+	// Construct the authenticated routes with validated server-side credentials.
+	handler, err := NewHandler(strings.TrimSpace(origin), strings.TrimSpace(apiToken), auth)
 	// Return a startup error rather than listening with invalid configuration.
 	if err != nil {
 		// Preserve the safe handler construction diagnostic.
