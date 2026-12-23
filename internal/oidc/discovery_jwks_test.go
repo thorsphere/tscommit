@@ -62,7 +62,7 @@ func TestDiscoveryCache(t *testing.T) {
 	}{
 		{name: "valid document is cached", ctx: context.Background(), status: http.StatusOK, body: validDoc, wantCalls: 1},
 		{name: "nil context rejected", ctx: nil, status: http.StatusOK, body: validDoc, wantErr: true, wantCalls: 0},
-		{name: "transport error", ctx: context.Background(), sendErr: errors.New("secret-url-failure"), wantErr: true, wantCalls: 2},
+		{name: "transport error", ctx: context.Background(), sendErr: errors.New("secret-url-failure"), wantErr: true, wantCalls: 6},
 		{name: "non-200 status", ctx: context.Background(), status: http.StatusFound, body: "redirect", wantErr: true, wantCalls: 2},
 		{name: "oversized response", ctx: context.Background(), status: http.StatusOK, body: strings.Repeat("a", (1<<20)+1), wantErr: true, wantCalls: 2},
 		{name: "invalid JSON", ctx: context.Background(), status: http.StatusOK, body: "{", wantErr: true, wantCalls: 2},
@@ -81,6 +81,8 @@ func TestDiscoveryCache(t *testing.T) {
 			now := time.Unix(1700000000, 0)
 			// Stub the cache clock and restore it after the subtest.
 			t.Cleanup(oidc.SetDiscoveryNow(func() time.Time { return now }))
+			// Skip sleeping between transient retry attempts during unit tests.
+			t.Cleanup(oidc.SetRetryWait(func(context.Context, time.Duration) error { return nil }))
 			// Stub outbound HTTP calls and restore them after the subtest.
 			t.Cleanup(oidc.SetSendRequest(func(req *http.Request) (*http.Response, error) {
 				// Count each outbound request.
@@ -154,6 +156,106 @@ func TestDiscoveryCache(t *testing.T) {
 			if calls != tc.wantCalls {
 				// Report unexpected fetch count.
 				t.Errorf("calls = %d, want %d", calls, tc.wantCalls)
+			}
+		})
+	}
+}
+
+// TestDiscoveryRetry verifies bounded retry behavior for transient discovery
+// failures, non-retryable responses, and canceled retry waits.
+func TestDiscoveryRetry(t *testing.T) {
+	// Define a fixed issuer and valid discovery metadata JSON.
+	const issuer = "https://id.example.test/pocket"
+	validDoc := `{
+		"issuer": "https://id.example.test/pocket",
+		"authorization_endpoint": "https://id.example.test/authorize",
+		"token_endpoint": "https://id.example.test/api/oidc/token",
+		"jwks_uri": "https://id.example.test/.well-known/jwks.json"
+	}`
+	// Define retry scenarios across transient and non-transient failures.
+	cases := []struct {
+		name      string  // The scenario name.
+		statuses  []int   // The HTTP status sequence returned per attempt.
+		sendErrs  []error // Optional transport error sequence returned per attempt.
+		waitErr   error   // Optional error returned by retryWait.
+		wantErr   bool    // Whether discovery should fail.
+		wantCalls int     // The expected total HTTP calls.
+		wantWaits int     // The expected number of retry waits.
+	}{
+		{
+			name:      "succeeds after two transient 502/503 responses",
+			statuses:  []int{http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusOK},
+			wantCalls: 3,
+			wantWaits: 2,
+		},
+		{
+			name:      "succeeds after transient transport error",
+			sendErrs:  []error{errors.New("dial timeout"), nil},
+			statuses:  []int{0, http.StatusOK},
+			wantCalls: 2,
+			wantWaits: 1,
+		},
+		{
+			name:      "fails after exhausting three transient 503 attempts",
+			statuses:  []int{http.StatusServiceUnavailable, http.StatusServiceUnavailable, http.StatusServiceUnavailable},
+			wantErr:   true,
+			wantCalls: 3,
+			wantWaits: 2,
+		},
+		{
+			name:      "does not retry 404 client error",
+			statuses:  []int{http.StatusNotFound},
+			wantErr:   true,
+			wantCalls: 1,
+			wantWaits: 0,
+		},
+		{
+			name:      "does not retry refused redirect error",
+			sendErrs:  []error{http.ErrUseLastResponse},
+			wantErr:   true,
+			wantCalls: 1,
+			wantWaits: 0,
+		},
+		{
+			name:      "stops retrying when wait is canceled",
+			statuses:  []int{http.StatusBadGateway, http.StatusOK},
+			waitErr:   context.Canceled,
+			wantErr:   true,
+			wantCalls: 1,
+			wantWaits: 1,
+		},
+	}
+	// Run each retry scenario sequentially because global seams are mutated.
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			waits := 0
+			t.Cleanup(oidc.SetRetryWait(func(context.Context, time.Duration) error {
+				waits++
+				return tc.waitErr
+			}))
+			t.Cleanup(oidc.SetSendRequest(func(_ *http.Request) (*http.Response, error) {
+				idx := calls
+				calls++
+				if idx < len(tc.sendErrs) && tc.sendErrs[idx] != nil {
+					return nil, tc.sendErrs[idx]
+				}
+				status := tc.statuses[idx]
+				return jsonResponse(status, validDoc), nil
+			}))
+			cache := oidc.NewTestDiscoveryCache(issuer)
+			_, err := cache.Get(context.Background())
+			if tc.wantErr && err == nil {
+				t.Fatal(tserr.NilFailed("DiscoveryCache.Get"))
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatal(tserr.NilExpected(&tserr.NilExpectedArgs{Op: "DiscoveryCache.Get", Err: err}))
+			}
+			if calls != tc.wantCalls {
+				t.Errorf("calls = %d, want %d", calls, tc.wantCalls)
+			}
+			if waits != tc.wantWaits {
+				t.Errorf("waits = %d, want %d", waits, tc.wantWaits)
 			}
 		})
 	}
