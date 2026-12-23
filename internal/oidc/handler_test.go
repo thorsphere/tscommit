@@ -211,6 +211,22 @@ func TestOIDCFullFlow(t *testing.T) {
 	if noHdrRec.Code != http.StatusForbidden {
 		t.Errorf("headerless logout status = %d, want 403", noHdrRec.Code)
 	}
+	nullOriginNoFetchRec := httptest.NewRecorder()
+	nullOriginNoFetchReq := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+	nullOriginNoFetchReq.Header.Set("Origin", "null")
+	auth.HandleLogout(nullOriginNoFetchRec, nullOriginNoFetchReq)
+	if nullOriginNoFetchRec.Code != http.StatusForbidden {
+		t.Errorf("Origin: null without Sec-Fetch-Site status = %d, want 403", nullOriginNoFetchRec.Code)
+	}
+	firefoxLogoutRec := httptest.NewRecorder()
+	firefoxLogoutReq := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+	firefoxLogoutReq.Header.Set("Origin", "null")
+	firefoxLogoutReq.Header.Set("Sec-Fetch-Site", "same-origin")
+	firefoxLogoutReq.AddCookie(sessionCookie)
+	auth.HandleLogout(firefoxLogoutRec, firefoxLogoutReq)
+	if firefoxLogoutRec.Code != http.StatusNoContent {
+		t.Errorf("Firefox same-origin Origin: null logout status = %d, want 204", firefoxLogoutRec.Code)
+	}
 	logoutRec := httptest.NewRecorder()
 	logoutReq := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
 	logoutReq.Header.Set("Origin", webOrigin)
