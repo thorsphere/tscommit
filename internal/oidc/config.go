@@ -13,9 +13,10 @@ package oidc
 // Import packages
 import (
 	"net/url" // Import the net/url package for parsing OIDC URLs.
-	"strconv" // Import the strconv package for validating explicit ports.
+	"os"      // Import the os package for optional environment settings.
+	"strconv" // Import the strconv package for validating explicit ports and timeouts.
 	"strings" // Import the strings package for checking URL components.
-	"time"    // Import the time package for the session lifetime.
+	"time"    // Import the time package for session and HTTP timeouts.
 
 	"github.com/thorsphere/lpsrv" // Import the lpsrv package for required environment values.
 	"github.com/thorsphere/tserr" // Import the tserr package for sanitized configuration errors.
@@ -23,13 +24,17 @@ import (
 
 // These constants define the environment variable names and configuration defaults.
 const (
-	issuerURLEnv          = "OIDC_ISSUER_URL"     // The OpenID Provider issuer identifier.
-	clientIDEnv           = "OIDC_CLIENT_ID"      // The registered client identifier.
-	clientSecretEnv       = "OIDC_CLIENT_SECRET"  // The confidential client credential.
-	redirectURLEnv        = "OIDC_REDIRECT_URL"   // The registered callback URL.
-	sessionSecretEnv      = "OIDC_SESSION_SECRET" // The secret used to derive cookie keys.
-	minSessionSecretBytes = 32                    // The minimum length of the session secret in bytes.
-	defaultSessionTTL     = 8 * time.Hour         // The default lifetime of an authenticated session.
+	issuerURLEnv          = "OIDC_ISSUER_URL"           // The OpenID Provider issuer identifier.
+	clientIDEnv           = "OIDC_CLIENT_ID"            // The registered client identifier.
+	clientSecretEnv       = "OIDC_CLIENT_SECRET"        // The confidential client credential.
+	redirectURLEnv        = "OIDC_REDIRECT_URL"         // The registered callback URL.
+	sessionSecretEnv      = "OIDC_SESSION_SECRET"       // The secret used to derive cookie keys.
+	httpTimeoutEnv        = "OIDC_HTTP_TIMEOUT_SECONDS" // The optional per-attempt OIDC HTTP timeout in seconds.
+	minSessionSecretBytes = 32                          // The minimum length of the session secret in bytes.
+	defaultSessionTTL     = 8 * time.Hour               // The default lifetime of an authenticated session.
+	defaultHTTPTimeout    = 15 * time.Second            // The default per-attempt timeout for outbound OIDC HTTP calls.
+	minHTTPTimeoutSeconds = 1                           // The minimum allowed per-attempt timeout in seconds.
+	maxHTTPTimeoutSeconds = 300                         // The maximum allowed per-attempt timeout in seconds.
 )
 
 // Config holds the settings for one confidential OIDC client. Its zero value is not usable.
@@ -40,13 +45,15 @@ type Config struct {
 	RedirectURL   string        // The exact callback URL registered with the provider.
 	SessionSecret string        // The secret material used to derive cookie protection keys.
 	SessionTTL    time.Duration // The lifetime of an authenticated session.
+	HTTPTimeout   time.Duration // The per-attempt timeout for outbound OIDC HTTP calls; zero uses defaultHTTPTimeout.
 }
 
-// ConfigFromEnv returns validated OIDC settings with an eight-hour session lifetime.
+// ConfigFromEnv returns validated OIDC settings with an eight-hour session lifetime
+// and a per-attempt HTTP timeout defaulting to 15 seconds unless OIDC_HTTP_TIMEOUT_SECONDS is set.
 // On failure it returns a zero Config and an error that does not include environment values.
 func ConfigFromEnv() (Config, error) {
-	// Initialize the fixed session lifetime for environment-based configuration.
-	cfg := Config{SessionTTL: defaultSessionTTL}
+	// Initialize defaults for environment-based configuration.
+	cfg := Config{SessionTTL: defaultSessionTTL, HTTPTimeout: defaultHTTPTimeout}
 	// Associate each required environment variable with its destination field.
 	fields := []struct {
 		name string  // The environment variable name.
@@ -84,6 +91,18 @@ func ConfigFromEnv() (Config, error) {
 	if len(cfg.SessionSecret) < minSessionSecretBytes {
 		// Report the minimum without exposing the supplied secret.
 		return Config{}, tserr.InvalidFormat(&tserr.InvalidFormatArgs{F: sessionSecretEnv, Detail: "must contain at least 32 bytes"})
+	}
+	// Parse the optional per-attempt OIDC HTTP timeout in seconds.
+	if rawTimeout := strings.TrimSpace(os.Getenv(httpTimeoutEnv)); rawTimeout != "" {
+		// Parse the configured timeout as a base-10 integer number of seconds.
+		seconds, err := strconv.Atoi(rawTimeout)
+		// Require a positive, bounded integer without echoing the raw value.
+		if err != nil || seconds < minHTTPTimeoutSeconds || seconds > maxHTTPTimeoutSeconds {
+			// Report the valid range without exposing the supplied value.
+			return Config{}, tserr.InvalidFormat(&tserr.InvalidFormatArgs{F: httpTimeoutEnv, Detail: "must be an integer between 1 and 300 seconds"})
+		}
+		// Convert the validated seconds into a duration.
+		cfg.HTTPTimeout = time.Duration(seconds) * time.Second
 	}
 	// Return the complete validated settings.
 	return cfg, nil
