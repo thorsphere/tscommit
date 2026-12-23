@@ -29,12 +29,12 @@ const (
 	clientSecretEnv       = "OIDC_CLIENT_SECRET"        // The confidential client credential.
 	redirectURLEnv        = "OIDC_REDIRECT_URL"         // The registered callback URL.
 	sessionSecretEnv      = "OIDC_SESSION_SECRET"       // The secret used to derive cookie keys.
-	httpTimeoutEnv        = "OIDC_HTTP_TIMEOUT_SECONDS" // The optional per-attempt OIDC HTTP timeout in seconds.
+	httpTimeoutEnv        = "OIDC_HTTP_TIMEOUT_SECONDS" // The optional total OIDC HTTP timeout budget in seconds.
 	minSessionSecretBytes = 32                          // The minimum length of the session secret in bytes.
 	defaultSessionTTL     = 8 * time.Hour               // The default lifetime of an authenticated session.
-	defaultHTTPTimeout    = 15 * time.Second            // The default per-attempt timeout for outbound OIDC HTTP calls.
-	minHTTPTimeoutSeconds = 1                           // The minimum allowed per-attempt timeout in seconds.
-	maxHTTPTimeoutSeconds = 300                         // The maximum allowed per-attempt timeout in seconds.
+	defaultHTTPTimeout    = 30 * time.Second            // The default total timeout budget (including retries) for outbound OIDC HTTP calls.
+	minHTTPTimeoutSeconds = 1                           // The minimum allowed timeout budget in seconds.
+	maxHTTPTimeoutSeconds = 300                         // The maximum allowed timeout budget in seconds.
 )
 
 // Config holds the settings for one confidential OIDC client. Its zero value is not usable.
@@ -45,11 +45,11 @@ type Config struct {
 	RedirectURL   string        // The exact callback URL registered with the provider.
 	SessionSecret string        // The secret material used to derive cookie protection keys.
 	SessionTTL    time.Duration // The lifetime of an authenticated session.
-	HTTPTimeout   time.Duration // The per-attempt timeout for outbound OIDC HTTP calls; zero uses defaultHTTPTimeout.
+	HTTPTimeout   time.Duration // The total timeout budget (including automatic retries) for outbound OIDC HTTP calls; zero uses defaultHTTPTimeout.
 }
 
 // ConfigFromEnv returns validated OIDC settings with an eight-hour session lifetime
-// and a per-attempt HTTP timeout defaulting to 15 seconds unless OIDC_HTTP_TIMEOUT_SECONDS is set.
+// and a total HTTP timeout budget defaulting to 30 seconds unless OIDC_HTTP_TIMEOUT_SECONDS is set.
 // On failure it returns a zero Config and an error that does not include environment values.
 func ConfigFromEnv() (Config, error) {
 	// Initialize defaults for environment-based configuration.
