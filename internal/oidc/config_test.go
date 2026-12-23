@@ -26,7 +26,7 @@ func TestConfigFromEnv(t *testing.T) {
 		RedirectURL:   "https://web.example.test/id/callback",
 		SessionSecret: strings.Repeat("é", 16),
 		SessionTTL:    8 * time.Hour,
-		HTTPTimeout:   15 * time.Second,
+		HTTPTimeout:   30 * time.Second,
 	}
 	// Set a known-good environment shared by all cases.
 	t.Setenv("OIDC_ISSUER_URL", base.IssuerURL)
@@ -104,12 +104,13 @@ func TestConfigFromEnv(t *testing.T) {
 					// Keep the callback URL exactly as configured.
 					want.RedirectURL = tc.value
 				case "OIDC_HTTP_TIMEOUT_SECONDS":
-					// Apply custom seconds overrides; blank keeps the 15-second default.
-					if tc.value == "30" {
+					// Apply custom seconds overrides; blank keeps the 30-second default.
+					switch tc.value {
+					case "30":
 						want.HTTPTimeout = 30 * time.Second
-					} else if tc.value == "1" {
+					case "1":
 						want.HTTPTimeout = time.Second
-					} else if tc.value == "300" {
+					case "300":
 						want.HTTPTimeout = 300 * time.Second
 					}
 				}
