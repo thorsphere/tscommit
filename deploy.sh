@@ -28,9 +28,16 @@ case "$component" in
     ;;
   web)
     : "${TSCOMMIT_SERVICE_URL:?Must set TSCOMMIT_SERVICE_URL to the API service URL}"
+    : "${OIDC_ISSUER_URL:?Must set OIDC_ISSUER_URL to the Pocket ID issuer URL}"
+    : "${OIDC_CLIENT_ID:?Must set OIDC_CLIENT_ID to the Pocket ID client ID}"
+    : "${OIDC_REDIRECT_URL:?Must set OIDC_REDIRECT_URL to the frontend callback URL}"
     # Google's frontend can intercept the bare /healthz path on run.app.
     health_path=/web/healthz
-    runtime_flags=(--update-env-vars "TSCOMMIT_SERVICE_URL=$TSCOMMIT_SERVICE_URL" --clear-secrets)
+    # Never mount OPENROUTER_API_KEY on the frontend; only API_TOKEN and OIDC secrets.
+    runtime_flags=(
+      --update-env-vars "TSCOMMIT_SERVICE_URL=$TSCOMMIT_SERVICE_URL,OIDC_ISSUER_URL=$OIDC_ISSUER_URL,OIDC_CLIENT_ID=$OIDC_CLIENT_ID,OIDC_REDIRECT_URL=$OIDC_REDIRECT_URL"
+      --update-secrets 'API_TOKEN=tscommit_api_token:latest,OIDC_CLIENT_SECRET=tscommit_web_pocketid_client_secret:latest,OIDC_SESSION_SECRET=tscommit_web_pocketid_session_secret:latest'
+    )
     ;;
   *)
     printf 'Usage: %s [srv|web]\n' "$0" >&2
