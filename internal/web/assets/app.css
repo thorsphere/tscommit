@@ -46,8 +46,8 @@ input, textarea, button { font: inherit; border: 1px solid var(--border); border
 input, textarea, pre { width: 100%; margin: 0 0 1rem; padding: .75rem; background: var(--background); color: var(--ink); }
 textarea, pre, code { font-family: ui-monospace, monospace; }
 textarea { display: block; min-height: 13rem; resize: vertical; }
-button { padding: .65rem 1rem; border-color: var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 700; cursor: pointer; }
-button:not(:disabled):hover { opacity: .9; }
+button, a.button { display: inline-block; padding: .65rem 1rem; border: 1px solid var(--accent); border-radius: .5rem; background: var(--accent); color: var(--accent-ink); font-weight: 700; text-decoration: none; cursor: pointer; }
+button:not(:disabled):hover, a.button:hover { opacity: .9; }
 button:disabled { opacity: .65; cursor: default; }
 .secondary { border-color: var(--border); background: transparent; color: var(--accent); }
 .result-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
