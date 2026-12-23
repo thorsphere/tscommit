@@ -417,7 +417,9 @@ func (a *Authenticator) isSameOrigin(r *http.Request) bool {
 		return false
 	}
 	// Reject requests whose Origin header does not match the configured origin.
-	if origin != "" && strings.ToLower(origin) != a.redirectOrigin {
+	// Allow Origin: null only when Fetch Metadata confirms the request is same-origin,
+	// as Firefox sends Origin: null under Referrer-Policy: no-referrer.
+	if origin != "" && strings.ToLower(origin) != a.redirectOrigin && !(fetchSite == "same-origin" && strings.EqualFold(origin, "null")) {
 		// Reject mismatched origins.
 		return false
 	}
