@@ -2,7 +2,7 @@
   "use strict";
 
   const form = document.getElementById("diff-form");
-  const tokenInput = document.getElementById("token");
+  const signOut = document.getElementById("sign-out");
   const diffInput = document.getElementById("diff");
   const generate = document.getElementById("generate");
   const copy = document.getElementById("copy");
@@ -85,7 +85,7 @@
 
   function responseError(code) {
     switch (code) {
-      case 401: return "The service rejected the bearer token. Check the token and try again.";
+      case 401: return "Your session has expired. Sign in again to generate a commit message; your diff is still here.";
       case 400: return "The service rejected the diff. Check that it is not empty and try again.";
       case 413: return "The diff is too large. Send a smaller diff.";
       case 429: return "Too many requests. Wait a moment and try again.";
@@ -133,18 +133,7 @@
     confidence.hidden = true;
     generationDetails.hidden = true;
     generationDetails.replaceChildren();
-    const token = tokenInput.value.trim();
     const diff = diffInput.value;
-    if (!token) {
-      status.textContent = "Enter your service bearer token.";
-      tokenInput.focus();
-      return;
-    }
-    if (/[^\x21-\x7e]/.test(token)) {
-      status.textContent = "The bearer token contains invalid characters. Check the token and try again.";
-      tokenInput.focus();
-      return;
-    }
     if (!diff.trim()) {
       status.textContent = "Paste a non-empty Git diff.";
       diffInput.focus();
@@ -165,10 +154,10 @@
     try {
       const response = await fetch(form.dataset.endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json" },
         body,
         mode: "same-origin",
-        credentials: "omit",
+        credentials: "same-origin",
         redirect: "error",
         cache: "no-store",
       });
@@ -205,6 +194,21 @@
       if (!message.hidden && message.textContent === text) status.textContent = "Message copied.";
     } catch {
       if (!message.hidden && message.textContent === text) status.textContent = "Could not copy automatically. Select the message and copy it manually.";
+    }
+  });
+
+  signOut?.addEventListener("click", async () => {
+    signOut.disabled = true;
+    try {
+      await fetch("/auth/logout", {
+        method: "POST",
+        mode: "same-origin",
+        credentials: "same-origin",
+        redirect: "error",
+        cache: "no-store",
+      });
+    } finally {
+      window.location.assign("/auth/login");
     }
   });
 
