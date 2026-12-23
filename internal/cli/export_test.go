@@ -87,9 +87,21 @@ func SetSelectChoice(fn func(ctx context.Context, p *lpcli.Prompter, opts lpcli.
 	return func() { selectChoice = prev }
 }
 
+// SetStagedFiles swaps the git staged-file listing seam for tests and returns
+// a restore function (pass it to t.Cleanup). Tests using it must not call
+// t.Parallel.
+func SetStagedFiles(fn func(ctx context.Context) ([]string, error)) func() {
+	// Save the current git listing seam.
+	prev := stagedFiles
+	// Set the new git listing seam.
+	stagedFiles = fn
+	// Return a function to restore the previous git listing seam.
+	return func() { stagedFiles = prev }
+}
+
 // SetStagedDiff swaps the git diff seam for tests and returns a restore
 // function (pass it to t.Cleanup). Tests using it must not call t.Parallel.
-func SetStagedDiff(fn func(ctx context.Context, maxLen int) (string, error)) func() {
+func SetStagedDiff(fn func(ctx context.Context, path string, maxLen int) (string, error)) func() {
 	// Save the current git diff seam.
 	prev := stagedDiff
 	// Set the new git diff seam.
@@ -100,7 +112,7 @@ func SetStagedDiff(fn func(ctx context.Context, maxLen int) (string, error)) fun
 
 // SetCommit swaps the git commit seam for tests and returns a restore
 // function (pass it to t.Cleanup). Tests using it must not call t.Parallel.
-func SetCommit(fn func(ctx context.Context, msg string) error) func() {
+func SetCommit(fn func(ctx context.Context, path, msg string) error) func() {
 	// Save the current git commit seam.
 	prev := commit
 	// Set the new git commit seam.
