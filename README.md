@@ -223,7 +223,7 @@ files.
 | `OIDC_CLIENT_SECRET` | Frontend | Client secret of the Pocket ID confidential OIDC client (mounted from `tscommit_web_pocketid_client_secret`). |
 | `OIDC_REDIRECT_URL` | Frontend | Registered callback URL (`<web-origin>/id/callback`). |
 | `OIDC_SESSION_SECRET` | Frontend | Secret of at least 32 bytes used to derive AES-256-GCM transaction and HMAC-SHA256 session cookie keys (mounted from `tscommit_web_pocketid_session_secret`). |
-| `OIDC_HTTP_TIMEOUT_SECONDS` | no (Frontend) | Per-attempt timeout in seconds (`1`–`300`) for outbound OIDC discovery, JWKS, and token exchange requests. Defaults to `15`. Discovery and JWKS retry transient failures up to 3 total attempts with linear backoff. |
+| `OIDC_HTTP_TIMEOUT_SECONDS` | no (Frontend) | Total timeout budget in seconds (`1`–`300`) for outbound OIDC discovery, JWKS, and token exchange requests. Defaults to `30`. Discovery and JWKS automatically retry transient failures (`5xx`, network/timeout errors) with exponential backoff (`1s` → `2s` → `4s`, capped at `5s`) until the budget is exhausted. |
 | `MODEL` | Service | OpenRouter model identifier. Direct library users can set this variable or call `WithModel`. |
 | `REASONING_EFFORT` | Service | Explicit reasoning effort (for example, `low` or `none`). Direct library users can set this variable or call `WithReasoningEffort`. |
 | `PORT` | Service and frontend | TCP port bound by `cmd/srv` and `cmd/web` (provided by Cloud Run; set explicitly for local runs). |
