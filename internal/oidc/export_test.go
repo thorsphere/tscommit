@@ -40,6 +40,19 @@ func SetDiscoveryNow(fn func() time.Time) func() {
 	}
 }
 
+// SetRetryWait replaces the transient fetch retry wait function and returns a restore callback.
+func SetRetryWait(fn func(context.Context, time.Duration) error) func() {
+	// Save the previous wait hook so tests can restore it safely.
+	prev := retryWait
+	// Install the test wait stub.
+	retryWait = fn
+	// Return a cleanup function restoring the prior wait hook.
+	return func() {
+		// Restore the original wait function.
+		retryWait = prev
+	}
+}
+
 // TestDiscoveryDoc exposes validated discovery metadata for external tests.
 type TestDiscoveryDoc struct {
 	Issuer                string // The advertised issuer identifier.
@@ -55,8 +68,8 @@ type TestDiscoveryCache struct {
 
 // NewTestDiscoveryCache constructs a discovery cache wrapper for issuerURL.
 func NewTestDiscoveryCache(issuerURL string) *TestDiscoveryCache {
-	// Wrap a new internal discovery cache.
-	return &TestDiscoveryCache{inner: newDiscoveryCache(issuerURL)}
+	// Wrap a new internal discovery cache using the default HTTP timeout.
+	return &TestDiscoveryCache{inner: newDiscoveryCache(issuerURL, defaultHTTPTimeout)}
 }
 
 // Get fetches or returns cached discovery metadata.
@@ -90,8 +103,8 @@ type TestJWKSCache struct {
 
 // NewTestJWKSCache constructs a JWKS cache wrapper for external tests.
 func NewTestJWKSCache() *TestJWKSCache {
-	// Wrap a new internal JWKS cache.
-	return &TestJWKSCache{inner: newJWKSCache()}
+	// Wrap a new internal JWKS cache using the default HTTP timeout.
+	return &TestJWKSCache{inner: newJWKSCache(defaultHTTPTimeout)}
 }
 
 // Lookup retrieves the cached or fetched signing key for kid.
