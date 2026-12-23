@@ -49,22 +49,26 @@ func (e *errReadCloser) Close() error {
 
 // TestProxyGeneration verifies the HTTP boundary between the frontend and API.
 func TestProxyGeneration(t *testing.T) {
-	// Create a frontend with a fixed upstream host.
-	handler, err := web.NewHandler("https://upstream.example/")
+	// Create a frontend with a fixed upstream host, server-side token, and OIDC auth.
+	handler, err := web.NewHandler("https://upstream.example/", testAPIToken, newTestAuthenticator(t))
 	// Refuse to proceed if construction failed.
 	if err != nil {
 		// Report the unexpected failure.
 		t.Fatal(tserr.NilExpected(&tserr.NilExpectedArgs{Op: "NewHandler", Err: err}))
 	}
+	// Mint a valid signed session cookie for authenticated proxy requests.
+	sessionCookie := newTestSessionCookie(t, "user-123")
 	// Define the default input and the expected complete API response.
 	const (
 		body  = `{"diff":" diff --git a/x b/x\n"}`                                       // The encoded input, with significant diff whitespace.
 		valid = `{"Envelope":{"findings":["feat(web): add frontend"],"confidence":0.9}}` // A successful response without model metadata.
 	)
-	// Cover input validation, successful forwarding, and upstream failures.
+	// Cover session enforcement, CSRF protection, input validation, forwarding, and upstream failures.
 	cases := []struct {
 		name       string   // The scenario name.
-		auth       []string // Custom authorization values; nil uses the default.
+		noSession  bool     // Whether to omit the signed session cookie.
+		fetchSite  string   // Custom Sec-Fetch-Site header value; "-" omits it.
+		origin     string   // Custom Origin header value; "-" omits it.
 		media      string   // A custom request content type, or empty for JSON.
 		body       string   // A custom request body, or empty for the default body.
 		reqReadErr error    // A simulated error reading the incoming request body.
@@ -78,19 +82,22 @@ func TestProxyGeneration(t *testing.T) {
 		wantFields []string // The additional JSON metadata expected in the browser response.
 	}{
 		{name: "success with generation metadata", upStatus: 200, upBody: `{"Envelope":{"findings":["feat(web): add frontend"],"confidence":0.9},"Model":"provider/model","ReasoningEffort":"low","Usage":{"TotalTokens":412,"Cost":0.00031},"Elapsed":2400000000}`, wantStatus: 200, wantModel: "provider/model", wantFields: []string{`"ReasoningEffort":"low"`, `"TotalTokens":412`, `"Cost":0.00031`, `"Elapsed":2400000000`}},
+		{name: "success with Origin only", fetchSite: "-", origin: "https://web.example.test", upStatus: 200, upBody: valid, wantStatus: 200},
+		{name: "success with Sec-Fetch-Site only", fetchSite: "same-origin", origin: "-", upStatus: 200, upBody: valid, wantStatus: 200},
 		{name: "success without model", upStatus: 200, upBody: valid, wantStatus: 200},
 		{name: "exact limit", body: strings.Repeat(" ", api.MaxBodyBytes-len(body)) + body, upStatus: 200, upBody: valid, wantStatus: 200},
-		{name: "missing token", auth: []string{}, wantStatus: 401},
-		{name: "duplicate token", auth: []string{"Bearer test-token", "Bearer test-token"}, wantStatus: 401},
-		{name: "invalid scheme", auth: []string{"Basic test-token"}, wantStatus: 401},
-		{name: "missing scheme separator", auth: []string{"Bearer"}, wantStatus: 401},
-		{name: "invalid token syntax", auth: []string{"Bearer two words"}, wantStatus: 401},
+		{name: "missing session cookie", noSession: true, wantStatus: 401},
+		{name: "missing CSRF headers", fetchSite: "-", origin: "-", wantStatus: 403},
+		{name: "cross-site Fetch Metadata", fetchSite: "cross-site", origin: "https://web.example.test", wantStatus: 403},
+		{name: "same-site Fetch Metadata rejected", fetchSite: "same-site", origin: "https://web.example.test", wantStatus: 403},
+		{name: "mismatched Origin", fetchSite: "same-origin", origin: "https://evil.example.test", wantStatus: 403},
+		{name: "malformed Origin", fetchSite: "same-origin", origin: "https://web.example.test/extra", wantStatus: 403},
 		{name: "unsupported media type", media: "text/plain", wantStatus: 415},
 		{name: "malformed media type", media: "application/json; ;", wantStatus: 415},
 		{name: "over limit", body: strings.Repeat(" ", api.MaxBodyBytes-len(body)+1) + body, wantStatus: 413},
 		{name: "request body read error", reqReadErr: errors.New("connection reset"), wantStatus: 400},
 		{name: "API validates JSON", body: `{`, upStatus: 400, upBody: "private API error", wantStatus: 400},
-		{name: "upstream authentication failure", upStatus: 401, upBody: "private API error", wantStatus: 401},
+		{name: "upstream authentication failure maps to 502", upStatus: 401, upBody: "private API error", wantStatus: 502},
 		{name: "upstream payload too large", upStatus: 413, upBody: "private API error", wantStatus: 413},
 		{name: "upstream rate limited", upStatus: 429, upBody: "private API error", wantStatus: 429},
 		{name: "upstream internal error", upStatus: 500, upBody: "private API error", wantStatus: 500},
@@ -120,8 +127,8 @@ func TestProxyGeneration(t *testing.T) {
 				// Keep the test input unchanged for outbound comparison.
 				input = tc.body
 			}
-			// Build a request with a query that must not be forwarded.
-			r := httptest.NewRequest(http.MethodPost, api.GeneratePath+"?target=https://other.example", strings.NewReader(input))
+			// Build a same-origin request with a query that must not be forwarded.
+			r := httptest.NewRequest(http.MethodPost, "https://web.example.test"+api.GeneratePath+"?target=https://other.example", strings.NewReader(input))
 			// Replace the request body when simulating an incoming read error.
 			if tc.reqReadErr != nil {
 				// Inject the failing reader on the request.
@@ -134,19 +141,27 @@ func TestProxyGeneration(t *testing.T) {
 				// Set the custom content type.
 				r.Header.Set("Content-Type", tc.media)
 			}
-			// Include another sensitive header that must not be forwarded.
-			r.Header.Set("Cookie", "session=local")
-			// Use a valid case-insensitive bearer scheme by default.
-			auth := tc.auth
-			// Check whether the case supplied its own authorization values.
-			if auth == nil {
-				// Apply the default with extra separator spacing.
-				auth = []string{"bearer  test-token"}
+			// Include sensitive headers that must not be forwarded to the API.
+			if !tc.noSession {
+				r.AddCookie(sessionCookie)
 			}
-			// Apply all case-provided authorization values.
-			for _, value := range auth {
-				// Add one header entry.
-				r.Header.Add("Authorization", value)
+			r.Header.Set("Authorization", "Bearer browser-supplied-token-ignored")
+			// Apply default same-origin CSRF headers unless overridden.
+			switch tc.fetchSite {
+			case "":
+				r.Header.Set("Sec-Fetch-Site", "same-origin")
+			case "-":
+				// Leave Sec-Fetch-Site omitted.
+			default:
+				r.Header.Set("Sec-Fetch-Site", tc.fetchSite)
+			}
+			switch tc.origin {
+			case "":
+				r.Header.Set("Origin", "https://web.example.test")
+			case "-":
+				// Leave Origin omitted.
+			default:
+				r.Header.Set("Origin", tc.origin)
 			}
 			// Count outbound calls to verify local rejection.
 			calls := 0
@@ -158,8 +173,8 @@ func TestProxyGeneration(t *testing.T) {
 				checkString(t, "URL", out.URL.String(), "https://upstream.example"+api.GeneratePath)
 				// Confirm the method is unchanged.
 				checkString(t, "method", out.Method, http.MethodPost)
-				// Confirm the original credential reaches the API.
-				checkString(t, "Authorization", out.Header.Get("Authorization"), "Bearer test-token")
+				// Confirm the server-side API_TOKEN is injected instead of any browser Authorization header.
+				checkString(t, "Authorization", out.Header.Get("Authorization"), "Bearer "+testAPIToken)
 				// Confirm unrelated browser headers were dropped.
 				checkString(t, "Cookie", out.Header.Get("Cookie"), "")
 				// Confirm the upstream receives JSON media type.
@@ -208,21 +223,16 @@ func TestProxyGeneration(t *testing.T) {
 				// Report an unexpected number of forwarded requests.
 				t.Errorf("upstream calls = %d", calls)
 			}
-			// Check that responses are not cached or influenced by unexpected upstream headers.
-			checkString(t, "Cache-Control", w.Header().Get("Cache-Control"), "no-store")
-			// Check that MIME sniffing is disabled on all proxy responses.
-			checkString(t, "X-Content-Type-Options", w.Header().Get("X-Content-Type-Options"), "nosniff")
-			// Check that Referer headers are suppressed on all proxy responses.
-			checkString(t, "Referrer-Policy", w.Header().Get("Referrer-Policy"), "no-referrer")
+			// Check proxy security headers only on requests that reach proxyGeneration.
+			if !tc.noSession {
+				checkString(t, "Cache-Control", w.Header().Get("Cache-Control"), "no-store")
+				checkString(t, "X-Content-Type-Options", w.Header().Get("X-Content-Type-Options"), "nosniff")
+				checkString(t, "Referrer-Policy", w.Header().Get("Referrer-Policy"), "no-referrer")
+			}
 			// Confirm redirects are not passed back to the browser.
 			checkString(t, "Location", w.Header().Get("Location"), "")
 			// Confirm cookies cannot be installed by the upstream.
 			checkString(t, "Set-Cookie", w.Header().Get("Set-Cookie"), "")
-			// Require a challenge on all authentication failures.
-			if tc.wantStatus == http.StatusUnauthorized {
-				// Check the frontend's own challenge.
-				checkString(t, "WWW-Authenticate", w.Header().Get("WWW-Authenticate"), "Bearer")
-			}
 			// Verify that successful responses preserve the message and report the expected model.
 			if tc.wantStatus == http.StatusOK {
 				// Check that the response still contains the generated message.
