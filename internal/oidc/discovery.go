@@ -24,11 +24,13 @@ import (
 	"github.com/thorsphere/tserr" // Import the tserr package for sanitized OIDC errors.
 )
 
-// Outbound HTTP budgets, discovery path, retry limits, and cache lifetimes.
+// Outbound HTTP budgets, discovery path, retry backoff bounds, and cache lifetimes.
 const (
 	discoverySuffix  = "/.well-known/openid-configuration" // The standard OpenID Provider metadata path.
-	fetchMaxAttempts = 3                                   // The maximum attempts for idempotent discovery and JWKS fetches.
-	fetchRetryDelay  = 500 * time.Millisecond              // The base delay between transient fetch retries.
+	fetchRetryBase   = 1 * time.Second                     // The initial delay between transient fetch retries.
+	fetchRetryMax    = 5 * time.Second                     // The maximum delay between transient fetch retries.
+	maxFetchAttempts = 20                                  // The safety ceiling on attempts within a single retry budget.
+	minAttemptTime   = 250 * time.Millisecond              // The minimum remaining budget required to start another attempt.
 	maxResponseBytes = 1 << 20                             // The maximum bytes read from any discovery or JWKS response.
 	discoveryTTL     = 1 * time.Hour                       // The cache lifetime for validated discovery metadata.
 )
@@ -165,40 +167,96 @@ func fetchDiscovery(ctx context.Context, issuerURL string, timeout time.Duration
 }
 
 // fetchJSON performs a GET request to rawURL and returns the bounded response body,
-// retrying transient transport and 5xx failures up to fetchMaxAttempts times with timeout
-// per attempt and rejecting non-200 responses and oversized payloads without echoing rawURL or body content.
+// retrying transient transport and 5xx failures with exponential backoff until timeout
+// is exhausted, and rejecting non-200 responses and oversized payloads without echoing rawURL or body content.
 func fetchJSON(ctx context.Context, rawURL, label string, timeout time.Duration) ([]byte, error) {
 	// Reject a nil context before building the request.
 	if ctx == nil {
 		// Report the missing context to the caller.
 		return nil, tserr.Empty("context")
 	}
+	// Apply the single total budget across all attempts and retry waits.
+	budgetCtx, cancel := context.WithTimeout(ctx, timeout)
+	// Always release the budget timer resources.
+	defer cancel()
+	// Derive a per-attempt cap so a single hanging socket cannot consume the whole budget.
+	perAttempt := max(timeout/2, time.Second)
 	// Track the most recent sanitized failure across attempts.
 	var lastErr error
-	// Attempt the idempotent GET request up to fetchMaxAttempts times.
-	for attempt := 1; attempt <= fetchMaxAttempts; attempt++ {
+	// Track simulated elapsed wait time so retries remain bounded even when retryWait is stubbed.
+	var spent time.Duration
+	// Retry transient failures within the total budget using capped exponential backoff.
+	for attempt := 1; attempt <= maxFetchAttempts; attempt++ {
+		// Stop before issuing another request if the caller or budget context has ended.
+		if budgetCtx.Err() != nil && lastErr != nil {
+			// Preserve the last sanitized upstream failure.
+			return nil, lastErr
+		}
+		// Compute the remaining budget for this attempt.
+		remaining := timeout - spent
+		// Leave room for the upstream call when a prior attempt already ran.
+		if attempt > 1 && remaining < minAttemptTime {
+			// Exit with the last sanitized failure rather than issuing a doomed call.
+			return nil, lastErr
+		}
+		// Cap each attempt by both perAttempt and the remaining budget.
+		attemptTimeout := perAttempt
+		if deadline, ok := budgetCtx.Deadline(); ok {
+			// Honor whichever remaining time is tighter.
+			if dlRemaining := time.Until(deadline); dlRemaining < attemptTimeout {
+				// Avoid exceeding the budget context deadline.
+				attemptTimeout = dlRemaining
+			}
+		}
 		// Fetch the body once and report whether a failure is transient.
-		body, retryable, err := fetchJSONOnce(ctx, rawURL, label, timeout)
+		body, retryable, err := fetchJSONOnce(budgetCtx, rawURL, label, attemptTimeout)
 		// Return immediately on success or non-retryable failure.
 		if err == nil || !retryable {
 			// Preserve the body or sanitized error verbatim.
 			return body, err
 		}
-		// Keep the latest sanitized failure in case retries are exhausted.
+		// Keep the latest sanitized failure in case the budget runs out.
 		lastErr = err
-		// Skip waiting after the final attempt.
-		if attempt == fetchMaxAttempts {
+		// Skip waiting after the final allowed attempt.
+		if attempt == maxFetchAttempts {
 			// Exit the retry loop and return lastErr.
 			break
 		}
-		// Wait briefly with linear backoff while respecting caller cancellation.
-		if waitErr := retryWait(ctx, fetchRetryDelay*time.Duration(attempt)); waitErr != nil {
+		// Compute the next exponential backoff delay capped at fetchRetryMax.
+		delay := retryDelay(attempt)
+		// Stop retrying if waiting would leave no usable budget for another attempt.
+		if spent+delay+minAttemptTime > timeout {
+			// Return the last sanitized failure instead of sleeping past the budget.
+			return nil, lastErr
+		}
+		// Wait until delay elapses or the budget/caller context is canceled.
+		if waitErr := retryWait(budgetCtx, delay); waitErr != nil {
 			// Return the last sanitized fetch failure when canceled during backoff.
 			return nil, lastErr
 		}
+		// Account for the completed backoff wait against the total budget.
+		spent += delay
 	}
-	// Return the final sanitized transient failure after exhausting attempts.
+	// Return the final sanitized transient failure after exhausting the budget.
 	return nil, lastErr
+}
+
+// retryDelay returns the capped exponential backoff delay after the given 1-based attempt.
+func retryDelay(attempt int) time.Duration {
+	// Start from the base retry delay.
+	delay := fetchRetryBase
+	// Double the delay for each subsequent retry while clamping at fetchRetryMax.
+	for i := 1; i < attempt && delay < fetchRetryMax; i++ {
+		// Advance to the next backoff step.
+		delay *= 2
+	}
+	// Clamp the final delay so cold-start polling stays responsive.
+	if delay > fetchRetryMax {
+		// Return the maximum allowed backoff interval.
+		return fetchRetryMax
+	}
+	// Return the computed backoff interval.
+	return delay
 }
 
 // fetchJSONOnce performs one bounded GET request to rawURL with timeout and reports whether
