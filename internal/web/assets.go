@@ -24,9 +24,12 @@ import (
 
 // Static asset routes and Content Security Policy applied to all frontend responses.
 const (
-	cssPath       = "/assets/app.css"                                                                                                                          // The same-origin stylesheet route.
-	jsPath        = "/assets/app.js"                                                                                                                           // The same-origin script route.
-	contentPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" // The strict same-origin CSP for frontend responses.
+	cssPath          = "/assets/app.css"                                                                                                                                          // The same-origin stylesheet route.
+	jsPath           = "/assets/app.js"                                                                                                                                           // The same-origin script route.
+	faviconPath      = "/assets/favicon.svg"                                                                                                                                      // The same-origin SVG favicon route.
+	signedOutPath    = "/auth/signed-out"                                                                                                                                         // The post-logout confirmation page route.
+	signedOutCSSPath = "/auth/signed-out.css"                                                                                                                                     // The unauthenticated stylesheet route for the signed-out page.
+	contentPolicy    = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" // The strict same-origin CSP for frontend responses.
 )
 
 // webHTML is the embedded frontend page template.
@@ -43,6 +46,16 @@ var webCSS string
 //
 //go:embed assets/app.js
 var webJS string
+
+// webFavicon is the embedded SVG favicon.
+//
+//go:embed assets/favicon.svg
+var webFavicon string
+
+// signedOutHTML is the embedded confirmation page shown after logout.
+//
+//go:embed assets/signed-out.html
+var signedOutHTML string
 
 // webConfig holds the public API contract rendered into the frontend page.
 type webConfig struct {
@@ -73,6 +86,12 @@ func registerWebRoutes(mux *http.ServeMux, auth *oidc.Authenticator) error {
 	mux.Handle("GET "+cssPath, auth.RequireSession(webAsset("text/css; charset=utf-8", webCSS), redirectToLogin))
 	// Serve the script from the same origin behind session auth.
 	mux.Handle("GET "+jsPath, auth.RequireSession(webAsset("text/javascript; charset=utf-8", webJS), redirectToLogin))
+	// Serve the static SVG favicon without auth so browsers never fall back to the IdP icon.
+	mux.Handle("GET "+faviconPath, webAsset("image/svg+xml", webFavicon))
+	// Serve the post-logout page without auth so logout does not immediately trigger SSO re-login.
+	mux.Handle("GET "+signedOutPath, webAsset("text/html; charset=utf-8", signedOutHTML))
+	// Serve the shared stylesheet for the unauthenticated signed-out page.
+	mux.Handle("GET "+signedOutCSSPath, webAsset("text/css; charset=utf-8", webCSS))
 	// Return success after all frontend routes are installed.
 	return nil
 }
