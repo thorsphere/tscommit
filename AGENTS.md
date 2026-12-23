@@ -10,7 +10,8 @@ This repository is developed using AI-assisted engineering with strict human ove
 - **Layout:** Component-specific logic lives in `internal/` packages; binaries
   under `cmd/` are thin entry points. Current mapping: `cmd/srv` (Cloud Run
   API) → `internal/srv` (HTTP server); `cmd/web` (Cloud Run frontend) →
-  `internal/web` (browser UI and API forwarding); `cmd/cli` (CLI helper) →
+  `internal/web` (browser UI and API forwarding) + `internal/oidc` (Pocket ID
+  OIDC authentication and stateless cookies); `cmd/cli` (CLI helper) →
   `internal/cli` (interactive workflow) + `internal/git` (git subprocess
   layer); `internal/api` holds the HTTP contract shared by `internal/srv`,
   `internal/web`, and `internal/cli`. The root package stays component-agnostic.
@@ -36,11 +37,13 @@ differ, and rules for one MUST NOT be applied to the other. One `main` package p
 - **Statelessness:** No local file persistence. All state is per-request or
   delegated to managed GCP services.
 - **Graceful Shutdown:** On SIGTERM (instance shutdown), stop accepting new
-  requests and drain in-flight work before exiting.
-- **Secrets:** Third-party API keys (e.g. `OPENROUTER_API_KEY`) and the
-  application bearer token (`API_TOKEN`) are injected via environment variables
-  and MUST remain server-side on `cmd/srv`. The web frontend (`cmd/web`) must
-  not require provider credentials or its own copy of `API_TOKEN`; it forwards
+  requests and drain in-fligI provider keys (e.g. `OPENROUTER_API_KEY`) are
+  injected via environment variables and MUST remain strictly server-side on
+  `cmd/srv`. The web frontend (`cmd/web`) authenticates users via Pocket ID
+  OIDC (`OIDC_CLIENT_SECRET`, `OIDC_SESSION_SECRET`) and holds `API_TOKEN`
+  server-side to authenticate outbound `POST /commit/generate` requests to
+  `cmd/srv`; it MUST never receive provider keys and MUST never expose any
+  secret or token to the browserforwards
   the user's token to the API and never persists it in browser storage.
 - **Web assets:** `internal/web` serves static HTML/CSS/JS embedded via
   `//go:embed` with a strict same-origin CSP and no external frontend build
