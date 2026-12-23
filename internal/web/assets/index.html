@@ -11,16 +11,15 @@
 <body>
   <main>
     <header>
-      <p class="eyebrow">thorsphere / tscommit</p>
+      <div class="header-bar">
+        <p class="eyebrow">thorsphere / tscommit</p>
+        <button id="sign-out" class="secondary" type="button">Sign out</button>
+      </div>
       <h1>Commit Message Generator</h1>
       <p class="intro">Turn a staged Git diff into a Conventional Commit message. Review it before you commit.</p>
     </header>
 
     <form id="diff-form" class="panel" data-endpoint="{{.GeneratePath}}" data-max-bytes="{{.MaxBodyBytes}}">
-      <label for="token">Service bearer token</label>
-      <p class="hint" id="token-hint">Use your tscommit API bearer token, not your AI provider key.</p>
-      <input id="token" type="password" autocomplete="off" aria-describedby="token-hint" required>
-
       <label for="diff">Git diff</label>
       <p class="hint" id="diff-hint">Paste the output of <code>git diff --staged -W</code>. Remove secrets before sending; the diff is sent to the configured AI provider.</p>
       <textarea id="diff" rows="10" aria-describedby="diff-hint" placeholder="diff --git a/… b/…" autocapitalize="none" spellcheck="false" required></textarea>
