@@ -16,9 +16,10 @@ import (
 	"net/http"      // Import the net/http package to register and serve frontend routes.
 	"strconv"       // Import the strconv package to format exact Content-Length headers.
 
-	"github.com/thorsphere/tscommit/internal/api" // Import the api package for the generation route and size limit.
-	"github.com/thorsphere/tserr"                 // Import the tserr package to contextualize frontend errors.
-	"github.com/thorsphere/tslog"                 // Import the tslog package for structured response write diagnostics.
+	"github.com/thorsphere/tscommit/internal/api"  // Import the api package for the generation route and size limit.
+	"github.com/thorsphere/tscommit/internal/oidc" // Import the oidc package for session middleware.
+	"github.com/thorsphere/tserr"                  // Import the tserr package to contextualize frontend errors.
+	"github.com/thorsphere/tslog"                  // Import the tslog package for structured response write diagnostics.
 )
 
 // Static asset routes and Content Security Policy applied to all frontend responses.
@@ -49,9 +50,9 @@ type webConfig struct {
 	MaxBodyBytes int    // The maximum UTF-8 size of the encoded JSON request.
 }
 
-// registerWebRoutes installs the frontend routes on mux, or returns an error
-// if the embedded page template cannot be parsed or rendered.
-func registerWebRoutes(mux *http.ServeMux) error {
+// registerWebRoutes installs the frontend routes on mux behind auth, or returns
+// an error if the embedded page template cannot be parsed or rendered.
+func registerWebRoutes(mux *http.ServeMux, auth *oidc.Authenticator) error {
 	// Parse the page so invalid markup expressions fail at startup.
 	page, err := template.New("index").Parse(webHTML)
 	// Check whether the page parsed successfully.
@@ -67,11 +68,11 @@ func registerWebRoutes(mux *http.ServeMux) error {
 		return tserr.Op(&tserr.OpArgs{Op: "render web page", Fn: "registerWebRoutes", Err: err})
 	}
 	// Serve the page only at the root so unknown URLs still return 404.
-	mux.HandleFunc("GET /{$}", webAsset("text/html; charset=utf-8", html.String()))
-	// Serve the stylesheet from the same origin.
-	mux.HandleFunc("GET "+cssPath, webAsset("text/css; charset=utf-8", webCSS))
-	// Serve the script from the same origin.
-	mux.HandleFunc("GET "+jsPath, webAsset("text/javascript; charset=utf-8", webJS))
+	mux.Handle("GET /{$}", auth.RequireSession(webAsset("text/html; charset=utf-8", html.String()), redirectToLogin))
+	// Serve the stylesheet from the same origin behind session auth.
+	mux.Handle("GET "+cssPath, auth.RequireSession(webAsset("text/css; charset=utf-8", webCSS), redirectToLogin))
+	// Serve the script from the same origin behind session auth.
+	mux.Handle("GET "+jsPath, auth.RequireSession(webAsset("text/javascript; charset=utf-8", webJS), redirectToLogin))
 	// Return success after all frontend routes are installed.
 	return nil
 }
