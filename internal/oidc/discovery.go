@@ -14,6 +14,7 @@ package oidc
 import (
 	"context"       // Import the context package for request cancellation and deadlines.
 	"encoding/json" // Import the encoding/json package for decoding discovery metadata.
+	"errors"        // Import the errors package for identifying non-retryable redirect errors.
 	"io"            // Import the io package for bounded response reads.
 	"net/http"      // Import the net/http package for outbound OIDC requests.
 	"strings"       // Import the strings package for constructing the discovery URL.
@@ -23,17 +24,18 @@ import (
 	"github.com/thorsphere/tserr" // Import the tserr package for sanitized OIDC errors.
 )
 
-// Outbound HTTP budgets, discovery path, and cache lifetimes.
+// Outbound HTTP budgets, discovery path, retry limits, and cache lifetimes.
 const (
 	discoverySuffix  = "/.well-known/openid-configuration" // The standard OpenID Provider metadata path.
-	oidcHTTPTimeout  = 10 * time.Second                    // The timeout applied to outbound OIDC HTTP calls.
+	fetchMaxAttempts = 3                                   // The maximum attempts for idempotent discovery and JWKS fetches.
+	fetchRetryDelay  = 500 * time.Millisecond              // The base delay between transient fetch retries.
 	maxResponseBytes = 1 << 20                             // The maximum bytes read from any discovery or JWKS response.
 	discoveryTTL     = 1 * time.Hour                       // The cache lifetime for validated discovery metadata.
 )
 
-// oidcClient performs outbound OIDC requests with bounded timeouts and redirects disabled.
+// oidcClient performs outbound OIDC requests with redirects disabled.
+// Per-attempt timeouts are applied via request context so they are configurable per Authenticator.
 var oidcClient = &http.Client{
-	Timeout: oidcHTTPTimeout,
 	CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 		// Never follow redirects when fetching provider metadata, keys, or tokens.
 		return http.ErrUseLastResponse
@@ -46,6 +48,9 @@ var sendRequest = oidcClient.Do
 // discoveryNow returns the current time for cache expiry checks. Tests replace it for deterministic timing.
 var discoveryNow = time.Now
 
+// retryWait pauses between transient fetch retries until delay elapses or ctx is done. Tests replace it to avoid sleeping.
+var retryWait = waitForRetry
+
 // discoveryDocument holds the validated subset of OpenID Provider metadata required by this package.
 type discoveryDocument struct {
 	Issuer                string `json:"issuer"`                 // The exact issuer identifier advertised by the provider.
@@ -57,15 +62,21 @@ type discoveryDocument struct {
 // discoveryCache caches validated OpenID Provider metadata with a bounded TTL.
 type discoveryCache struct {
 	issuerURL string            // The configured issuer URL used for discovery and exact-match validation.
+	timeout   time.Duration     // The per-attempt timeout applied to discovery HTTP requests.
 	mu        sync.RWMutex      // Guards doc and expiresAt.
 	doc       discoveryDocument // The most recently validated discovery metadata.
 	expiresAt time.Time         // The instant when the cached metadata must be refetched.
 }
 
-// newDiscoveryCache returns a cache bound to issuerURL.
-func newDiscoveryCache(issuerURL string) *discoveryCache {
+// newDiscoveryCache returns a cache bound to issuerURL using timeout per attempt.
+func newDiscoveryCache(issuerURL string, timeout time.Duration) *discoveryCache {
+	// Default non-positive timeouts so standalone callers still stay bounded.
+	if timeout <= 0 {
+		// Apply the package default per-attempt timeout.
+		timeout = defaultHTTPTimeout
+	}
 	// Store the configured issuer identifier without mutating trailing slashes.
-	return &discoveryCache{issuerURL: issuerURL}
+	return &discoveryCache{issuerURL: issuerURL, timeout: timeout}
 }
 
 // get returns validated discovery metadata, fetching it when absent or expired.
@@ -97,7 +108,7 @@ func (c *discoveryCache) get(ctx context.Context) (discoveryDocument, error) {
 		return c.doc, nil
 	}
 	// Fetch and validate the discovery document from the provider.
-	doc, err := fetchDiscovery(ctx, c.issuerURL)
+	doc, err := fetchDiscovery(ctx, c.issuerURL, c.timeout)
 	// Leave any expired cache untouched on failure.
 	if err != nil {
 		// Return the sanitized fetch or validation error.
@@ -112,11 +123,11 @@ func (c *discoveryCache) get(ctx context.Context) (discoveryDocument, error) {
 }
 
 // fetchDiscovery retrieves and validates the OpenID Provider metadata document for issuerURL.
-func fetchDiscovery(ctx context.Context, issuerURL string) (discoveryDocument, error) {
+func fetchDiscovery(ctx context.Context, issuerURL string, timeout time.Duration) (discoveryDocument, error) {
 	// Build the well-known discovery endpoint without introducing a double slash.
 	metadataURL := strings.TrimRight(issuerURL, "/") + discoverySuffix
 	// Read the bounded response body from the discovery endpoint.
-	body, err := fetchJSON(ctx, metadataURL, "OIDC discovery")
+	body, err := fetchJSON(ctx, metadataURL, "OIDC discovery", timeout)
 	// Fail closed when the provider metadata cannot be fetched.
 	if err != nil {
 		// Return the sanitized transport error.
@@ -154,19 +165,55 @@ func fetchDiscovery(ctx context.Context, issuerURL string) (discoveryDocument, e
 }
 
 // fetchJSON performs a GET request to rawURL and returns the bounded response body,
-// rejecting non-200 responses and oversized payloads without echoing rawURL or body content.
-func fetchJSON(ctx context.Context, rawURL, label string) ([]byte, error) {
+// retrying transient transport and 5xx failures up to fetchMaxAttempts times with timeout
+// per attempt and rejecting non-200 responses and oversized payloads without echoing rawURL or body content.
+func fetchJSON(ctx context.Context, rawURL, label string, timeout time.Duration) ([]byte, error) {
 	// Reject a nil context before building the request.
 	if ctx == nil {
 		// Report the missing context to the caller.
 		return nil, tserr.Empty("context")
 	}
-	// Construct a GET request bound to ctx.
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	// Track the most recent sanitized failure across attempts.
+	var lastErr error
+	// Attempt the idempotent GET request up to fetchMaxAttempts times.
+	for attempt := 1; attempt <= fetchMaxAttempts; attempt++ {
+		// Fetch the body once and report whether a failure is transient.
+		body, retryable, err := fetchJSONOnce(ctx, rawURL, label, timeout)
+		// Return immediately on success or non-retryable failure.
+		if err == nil || !retryable {
+			// Preserve the body or sanitized error verbatim.
+			return body, err
+		}
+		// Keep the latest sanitized failure in case retries are exhausted.
+		lastErr = err
+		// Skip waiting after the final attempt.
+		if attempt == fetchMaxAttempts {
+			// Exit the retry loop and return lastErr.
+			break
+		}
+		// Wait briefly with linear backoff while respecting caller cancellation.
+		if waitErr := retryWait(ctx, fetchRetryDelay*time.Duration(attempt)); waitErr != nil {
+			// Return the last sanitized fetch failure when canceled during backoff.
+			return nil, lastErr
+		}
+	}
+	// Return the final sanitized transient failure after exhausting attempts.
+	return nil, lastErr
+}
+
+// fetchJSONOnce performs one bounded GET request to rawURL with timeout and reports whether
+// any returned error is transient and safe to retry.
+func fetchJSONOnce(ctx context.Context, rawURL, label string, timeout time.Duration) ([]byte, bool, error) {
+	// Apply the per-attempt timeout while preserving any shorter caller deadline.
+	attemptCtx, cancel := context.WithTimeout(ctx, timeout)
+	// Always release the per-attempt timer resources.
+	defer cancel()
+	// Construct a GET request bound to attemptCtx.
+	req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, rawURL, nil)
 	// Return a sanitized error if the request cannot be built.
 	if err != nil {
 		// Avoid exposing the target URL in the error message.
-		return nil, tserr.InvalidFormat(&tserr.InvalidFormatArgs{F: label, Detail: "could not construct request"})
+		return nil, false, tserr.InvalidFormat(&tserr.InvalidFormatArgs{F: label, Detail: "could not construct request"})
 	}
 	// Request JSON explicitly from the provider.
 	req.Header.Set("Accept", "application/json")
@@ -174,28 +221,60 @@ func fetchJSON(ctx context.Context, rawURL, label string) ([]byte, error) {
 	resp, err := sendRequest(req)
 	// Fail closed on network, timeout, or redirect errors without leaking URL details.
 	if err != nil {
-		// Return a sanitized request failure.
-		return nil, tserr.NotAvailable(&tserr.NotAvailableArgs{S: label})
+		// Do not retry refused redirects or canceled caller contexts.
+		retryable := !errors.Is(err, http.ErrUseLastResponse) && ctx.Err() == nil
+		// Return a sanitized request failure alongside retryability.
+		return nil, retryable, tserr.NotAvailable(&tserr.NotAvailableArgs{S: label})
 	}
 	// Always close the response body before returning.
 	defer resp.Body.Close()
 	// Reject redirects and any non-OK status codes.
 	if resp.StatusCode != http.StatusOK {
 		// Report the unexpected status without echoing response content.
-		return nil, tserr.StatusNotMatching(&tserr.StatusNotMatchingArgs{Expected: http.StatusOK, Actual: resp.StatusCode})
+		return nil, isTransientStatus(resp.StatusCode), tserr.StatusNotMatching(&tserr.StatusNotMatchingArgs{Expected: http.StatusOK, Actual: resp.StatusCode})
 	}
 	// Read at most maxResponseBytes+1 so oversized responses can be detected cleanly.
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	// Fail on body read errors without exposing partial content.
 	if err != nil {
 		// Return a sanitized read failure.
-		return nil, tserr.NotAvailable(&tserr.NotAvailableArgs{S: label})
+		return nil, ctx.Err() == nil, tserr.NotAvailable(&tserr.NotAvailableArgs{S: label})
 	}
 	// Reject responses that exceed the maximum allowed size.
 	if len(body) > maxResponseBytes {
-		// Report the size violation cleanly.
-		return nil, tserr.TooLarge(&tserr.TooLargeArgs{F: label, Actual: int64(len(body)), MaxBytes: maxResponseBytes})
+		// Report the size violation cleanly without retrying.
+		return nil, false, tserr.TooLarge(&tserr.TooLargeArgs{F: label, Actual: int64(len(body)), MaxBytes: maxResponseBytes})
 	}
 	// Return the bounded JSON payload.
-	return body, nil
+	return body, false, nil
+}
+
+// isTransientStatus reports whether status indicates a temporary upstream failure worth retrying.
+func isTransientStatus(status int) bool {
+	// Retry only transient server-side errors commonly seen during cold starts or restarts.
+	switch status {
+	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		// Indicate that a subsequent attempt may succeed.
+		return true
+	default:
+		// Avoid retrying client errors, redirects, or unexpected statuses.
+		return false
+	}
+}
+
+// waitForRetry blocks until delay elapses or ctx is canceled.
+func waitForRetry(ctx context.Context, delay time.Duration) error {
+	// Allocate a single timer so it can be stopped cleanly on cancellation.
+	timer := time.NewTimer(delay)
+	// Ensure the timer does not leak if ctx finishes first.
+	defer timer.Stop()
+	// Wait for either the retry delay or caller cancellation.
+	select {
+	case <-ctx.Done():
+		// Stop waiting when the request context ends.
+		return ctx.Err()
+	case <-timer.C:
+		// Proceed with the next retry attempt.
+		return nil
+	}
 }
