@@ -88,14 +88,19 @@ var editMessage = func(ctx context.Context, p *lpcli.Prompter, initialText strin
 	return p.Edit(ctx, initialText)
 }
 
-// stagedDiff reads the staged git diff bounded to maxLen characters. It is
-// the git diff seam, swapped via SetStagedDiff in export_test.go so unit
+// stagedFiles lists the staged file paths in git index order. It is the git
+// listing seam, swapped via SetStagedFiles in export_test.go so unit tests
+// never run the git binary.
+var stagedFiles = git.StagedFiles
+
+// stagedDiff reads the staged git diff for path bounded to maxLen characters.
+// It is the git diff seam, swapped via SetStagedDiff in export_test.go so unit
 // tests never run the git binary.
 var stagedDiff = git.StagedDiff
 
-// commit creates a git commit with the message msg. It is the git commit
-// seam, swapped via SetCommit in export_test.go so unit tests never run the
-// git binary.
+// commit creates a git commit scoped to path with the message msg. It is the
+// git commit seam, swapped via SetCommit in export_test.go so unit tests never
+// run the git binary.
 var commit = git.Commit
 
 // generateMessage requests a commit message for diff from the service. It is the
@@ -109,9 +114,10 @@ func Run() error {
 	return RunContext(context.Background())
 }
 
-// RunContext generates a message for the staged diff and commits it with ctx
-// when model confidence is at least 75% or the user accepts it. Otherwise it
-// offers review, including editing, regenerating, and canceling.
+// RunContext processes each staged file one by one with ctx, generating a
+// commit message for its staged diff and committing it when model confidence
+// is at least 75% or the user accepts it. Otherwise it offers review,
+// including editing, regenerating, and canceling.
 func RunContext(ctx context.Context) error {
 	// Reject a missing context before reading configuration or invoking git.
 	if ctx == nil {
@@ -123,10 +129,39 @@ func RunContext(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// List all staged files to process one by one.
+	files, err := stagedFiles(ctx)
+	// Return the error if listing staged files fails or nothing is staged.
+	if err != nil {
+		return abortOr(ctx, err)
+	}
 	// Create the interactive prompter for the run.
 	p := newPrompter()
-	// Read the staged git diff bounded to maxDiffChars characters.
-	diff, err := stagedDiff(ctx, maxDiffChars)
+	// Process each staged file sequentially.
+	for i, path := range files {
+		// Stop before processing the next file if the context was canceled.
+		if ctx.Err() != nil {
+			// Return an aborted error to give every cancel path the same shape.
+			return tserr.Aborted("commit")
+		}
+		// Announce which staged file is being processed.
+		fmt.Fprintf(p.Out(), "[%d/%d] %s\n", i+1, len(files), path)
+		// Generate and commit the message for this file.
+		if err := processFile(ctx, p, client, path); err != nil {
+			// Stop on cancellation or error so callers observe the failure.
+			return err
+		}
+	}
+	// Return no error after every staged file is committed.
+	return nil
+}
+
+// processFile reads the staged diff for path, generates a commit message, and
+// commits only path automatically at or above autoCommitConfidence or after
+// interactive confirmation.
+func processFile(ctx context.Context, p *lpcli.Prompter, client *serviceClient, path string) error {
+	// Read the staged git diff for path bounded to maxDiffChars characters.
+	diff, err := stagedDiff(ctx, path, maxDiffChars)
 	// Return the error if reading the staged diff fails.
 	if err != nil {
 		return abortOr(ctx, err)
@@ -163,7 +198,7 @@ func RunContext(ctx context.Context) error {
 			// Show the generated message and metadata without prompting for input.
 			showCandidate(p, params)
 			// Return any git failure without reporting success.
-			if err := commit(ctx, params.Message.Envelope.Findings[0]); err != nil {
+			if err := commit(ctx, path, params.Message.Envelope.Findings[0]); err != nil {
 				return abortOr(ctx, err)
 			}
 			// Confirm that the local commit succeeded.
@@ -180,8 +215,8 @@ func RunContext(ctx context.Context) error {
 		// Handle the user's choice.
 		switch choice {
 		case choiceAccept:
-			// Create the git commit with the current message.
-			return commit(ctx, params.Message.Envelope.Findings[0])
+			// Create the git commit scoped to path with the current message.
+			return commit(ctx, path, params.Message.Envelope.Findings[0])
 		case choiceEdit:
 			// Open the message in the user's editor.
 			edited, err := editInEditor(ctx, p, params.Message.Envelope.Findings[0])
