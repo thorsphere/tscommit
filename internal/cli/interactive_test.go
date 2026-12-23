@@ -57,26 +57,49 @@ func TestAbortOr(t *testing.T) {
 }
 
 // fakeGit implements the git seams for whole-run tests: it records every
-// invocation, serves a canned staged diff for diff calls, and replays canned
+// invocation, serves canned staged files and diffs, and replays canned
 // failures per operation.
 type fakeGit struct {
-	maxLens   []int    // The recorded diff bounds, in call order.
-	diffOut   string   // The canned staged diff served to diff calls.
-	diffErr   error    // The canned failure returned by diff calls.
-	commits   []string // The recorded commit messages, in call order.
-	commitErr error    // The canned failure returned by commit calls.
+	files       []string          // The canned staged file list.
+	filesErr    error             // The canned failure returned by stagedFiles calls.
+	filesCalls  int               // The number of stagedFiles invocations.
+	diffPaths   []string          // The recorded diff file paths, in call order.
+	maxLens     []int             // The recorded diff bounds, in call order.
+	diffOut     string            // The canned staged diff served when diffsByPath has no entry.
+	diffsByPath map[string]string // Optional per-path canned diffs.
+	diffErr     error             // The canned failure returned by diff calls.
+	commitPaths []string          // The recorded commit file paths, in call order.
+	commits     []string          // The recorded commit messages, in call order.
+	commitErr   error             // The canned failure returned by commit calls.
 }
 
-// stagedDiff records the bound and serves the canned staged diff and failure.
-func (f *fakeGit) stagedDiff(_ context.Context, maxLen int) (string, error) {
+// stagedFiles records the call and returns the canned staged file list.
+func (f *fakeGit) stagedFiles(_ context.Context) ([]string, error) {
+	// Count the stagedFiles invocation.
+	f.filesCalls++
+	// Return the canned files and failure.
+	return f.files, f.filesErr
+}
+
+// stagedDiff records the path and bound and serves the canned staged diff and failure.
+func (f *fakeGit) stagedDiff(_ context.Context, path string, maxLen int) (string, error) {
+	// Record the diff file path for later assertions.
+	f.diffPaths = append(f.diffPaths, path)
 	// Record the diff bound for later assertions.
 	f.maxLens = append(f.maxLens, maxLen)
-	// Return the canned staged diff and failure.
+	// Prefer a per-path canned diff when configured.
+	if d, ok := f.diffsByPath[path]; ok {
+		// Return the path-specific diff and failure.
+		return d, f.diffErr
+	}
+	// Return the default canned staged diff and failure.
 	return f.diffOut, f.diffErr
 }
 
-// commit records the message and returns the canned commit failure.
-func (f *fakeGit) commit(_ context.Context, msg string) error {
+// commit records the path and message and returns the canned commit failure.
+func (f *fakeGit) commit(_ context.Context, path, msg string) error {
+	// Record the committed file path for later assertions.
+	f.commitPaths = append(f.commitPaths, path)
 	// Record the commit message for later assertions.
 	f.commits = append(f.commits, msg)
 	// Return the canned commit failure, if any.
@@ -474,7 +497,7 @@ func TestRunContext(t *testing.T) {
 			wantConfCnt: 0,
 		},
 		{
-			name:        "cancelled context aborts at the prompt",
+			name:        "cancelled context aborts before processing a file",
 			key:         testKey,
 			input:       "y\n",
 			diffOut:     diff,
@@ -482,9 +505,9 @@ func TestRunContext(t *testing.T) {
 			cancelled:   true,
 			wantErr:     true,
 			wantErrText: "commit aborted by user",
-			wantDiff:    1,
-			wantCalls:   1,
-			wantConfCnt: 1,
+			wantDiff:    0,
+			wantCalls:   0,
+			wantConfCnt: 0,
 		},
 		{
 			name:        "cancelled context prevents auto-commit",
@@ -495,8 +518,8 @@ func TestRunContext(t *testing.T) {
 			cancelled:   true,
 			wantErr:     true,
 			wantErrText: "commit aborted by user",
-			wantDiff:    1,
-			wantCalls:   1,
+			wantDiff:    0,
+			wantCalls:   0,
 		},
 		{
 			name:        "exhausted input aborts at the prompt",
@@ -533,7 +556,9 @@ func TestRunContext(t *testing.T) {
 			// Ensure no local provider key is needed.
 			t.Setenv("OPENROUTER_API_KEY", "")
 			// Create the fake git with the scenario's diff and failures.
-			git := &fakeGit{diffOut: tc.diffOut, diffErr: tc.diffErr, commitErr: tc.commitErr}
+			git := &fakeGit{files: []string{"login.go"}, diffOut: tc.diffOut, diffErr: tc.diffErr, commitErr: tc.commitErr}
+			// Swap the git staged-file listing seam for the duration of the test.
+			t.Cleanup(cli.SetStagedFiles(git.stagedFiles))
 			// Swap the git diff seam for the duration of the test.
 			t.Cleanup(cli.SetStagedDiff(git.stagedDiff))
 			// Swap the git commit seam for the duration of the test.
@@ -714,7 +739,9 @@ func TestRun(t *testing.T) {
 			// Ensure no local provider key is needed.
 			t.Setenv("OPENROUTER_API_KEY", "")
 			// Create the fake git with the scenario's diff.
-			git := &fakeGit{diffOut: tc.diffOut}
+			git := &fakeGit{files: []string{"login.go"}, diffOut: tc.diffOut}
+			// Swap the git staged-file listing seam for the duration of the test.
+			t.Cleanup(cli.SetStagedFiles(git.stagedFiles))
 			// Swap the git diff seam for the duration of the test.
 			t.Cleanup(cli.SetStagedDiff(git.stagedDiff))
 			// Swap the git commit seam for the duration of the test.
@@ -742,6 +769,145 @@ func TestRun(t *testing.T) {
 			}
 			// Check the git seam invocation contract.
 			wantGitCalls(t, git, tc.wantDiff, tc.wantCommits)
+		})
+	}
+}
+
+// TestRunContextMultipleFiles tests that RunContext processes multiple staged
+// files one by one: auto-committing high-confidence files, prompting on
+// low-confidence files, stopping on cancel or error, and surfacing staged-file
+// listing failures before reading any diff. It must not use t.Parallel.
+func TestRunContextMultipleFiles(t *testing.T) {
+	// Define the test cases.
+	cases := []struct {
+		name            string            // The scenario name.
+		files           []string          // The canned staged file paths.
+		filesErr        error             // The canned stagedFiles error.
+		diffsByPath     map[string]string // Per-path staged diffs.
+		input           string            // Canned prompter input.
+		script          []genTurn         // Scripted generation turns.
+		noPrompt        bool              // Whether prompting is forbidden.
+		wantErr         bool              // Whether an error is expected.
+		wantErrText     string            // Required substring of the returned error.
+		wantDiffPaths   []string          // Expected stagedDiff file paths, in order.
+		wantCommitPaths []string          // Expected commit file paths, in order.
+		wantCommits     []string          // Expected commit messages, in order.
+		wantOutSubstr   []string          // Substrings that must appear in stdout.
+	}{
+		{
+			name:  "auto-commits multiple files sequentially",
+			files: []string{"a.go", "b.go"},
+			diffsByPath: map[string]string{
+				"a.go": "diff a",
+				"b.go": "diff b",
+			},
+			script:          []genTurn{okGen("feat(a): update a", 0.90), okGen("fix(b): update b", 0.80)},
+			noPrompt:        true,
+			wantDiffPaths:   []string{"a.go", "b.go"},
+			wantCommitPaths: []string{"a.go", "b.go"},
+			wantCommits:     []string{"feat(a): update a", "fix(b): update b"},
+			wantOutSubstr:   []string{"[1/2] a.go", "[2/2] b.go"},
+		},
+		{
+			name:  "mixed auto-commit and prompted accept",
+			files: []string{"a.go", "b.go"},
+			diffsByPath: map[string]string{
+				"a.go": "diff a",
+				"b.go": "diff b",
+			},
+			input:           "y\n",
+			script:          []genTurn{okGen("feat(a): update a", 0.90), okGen("fix(b): update b", 0.60)},
+			wantDiffPaths:   []string{"a.go", "b.go"},
+			wantCommitPaths: []string{"a.go", "b.go"},
+			wantCommits:     []string{"feat(a): update a", "fix(b): update b"},
+			wantOutSubstr:   []string{"[1/2] a.go", "[2/2] b.go"},
+		},
+		{
+			name:  "cancel on second file stops run after first commit",
+			files: []string{"a.go", "b.go", "c.go"},
+			diffsByPath: map[string]string{
+				"a.go": "diff a",
+				"b.go": "diff b",
+				"c.go": "diff c",
+			},
+			input:           "n\n",
+			script:          []genTurn{okGen("feat(a): update a", 0.90), okGen("fix(b): update b", 0.60)},
+			wantErr:         true,
+			wantErrText:     "commit aborted by user",
+			wantDiffPaths:   []string{"a.go", "b.go"},
+			wantCommitPaths: []string{"a.go"},
+			wantCommits:     []string{"feat(a): update a"},
+			wantOutSubstr:   []string{"[1/3] a.go", "[2/3] b.go"},
+		},
+		{
+			name:        "stagedFiles failure aborts before any diff",
+			filesErr:    tserr.Empty("git staged changes"),
+			wantErr:     true,
+			wantErrText: "git staged changes",
+		},
+	}
+	// Run the test cases.
+	for _, tc := range cases {
+		// Execute each case as a subtest.
+		t.Run(tc.name, func(t *testing.T) {
+			// Configure the service endpoint and bearer token.
+			t.Setenv("TSCOMMIT_SERVICE_URL", "https://service.example")
+			t.Setenv("TSCOMMIT_API_TOKEN", "test-key-42")
+			t.Setenv("OPENROUTER_API_KEY", "")
+			// Create and install the fake git seams.
+			git := &fakeGit{files: tc.files, filesErr: tc.filesErr, diffsByPath: tc.diffsByPath}
+			t.Cleanup(cli.SetStagedFiles(git.stagedFiles))
+			t.Cleanup(cli.SetStagedDiff(git.stagedDiff))
+			t.Cleanup(cli.SetCommit(git.commit))
+			// Create and install the fake generator seam.
+			fake := &fakeGenerate{script: tc.script}
+			t.Cleanup(cli.SetGenerateMessage(fake.run))
+			// Fail immediately if an unexpected prompt occurs.
+			if tc.noPrompt {
+				// Swap selectChoice to report unexpected prompting.
+				t.Cleanup(cli.SetSelectChoice(func(_ context.Context, _ *lpcli.Prompter, _ lpcli.SelectOptions) (string, error) {
+					// Record an unexpected prompt failure.
+					t.Error("unexpected confirmation prompt")
+					// Return an error to stop the prompt loop.
+					return "", errors.New("unexpected prompt")
+				}))
+			}
+			// Capture stdio for the run.
+			captured := useStdio(t, tc.input)
+			// Execute RunContext with a background context.
+			err := cli.RunContext(context.Background())
+			// Check the error expectation.
+			if tc.wantErr {
+				// Fail if an expected error is missing or lacks the required text.
+				if err == nil {
+					t.Error(tserr.NilFailed("RunContext"))
+				} else if tc.wantErrText != "" && !strings.Contains(err.Error(), tc.wantErrText) {
+					t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "RunContext error text", Actual: err.Error(), Want: tc.wantErrText}))
+				}
+			} else if err != nil {
+				// Fail if an unexpected error was returned.
+				t.Error(tserr.NilExpected(&tserr.NilExpectedArgs{Op: "RunContext", Err: err}))
+			}
+			// Verify staged diff paths and commit paths in order.
+			if !slices.Equal(git.diffPaths, tc.wantDiffPaths) {
+				t.Errorf("diffPaths = %q, want %q", git.diffPaths, tc.wantDiffPaths)
+			}
+			// Verify commit paths match expectation.
+			if !slices.Equal(git.commitPaths, tc.wantCommitPaths) {
+				t.Errorf("commitPaths = %q, want %q", git.commitPaths, tc.wantCommitPaths)
+			}
+			// Verify commit messages match expectation.
+			if !slices.Equal(git.commits, tc.wantCommits) {
+				t.Errorf("commits = %q, want %q", git.commits, tc.wantCommits)
+			}
+			// Verify expected per-file progress headers appear in output.
+			out := captured()
+			for _, sub := range tc.wantOutSubstr {
+				// Fail when any required substring is missing.
+				if !strings.Contains(out, sub) {
+					t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "captured output", Actual: out, Want: sub}))
+				}
+			}
 		})
 	}
 }
