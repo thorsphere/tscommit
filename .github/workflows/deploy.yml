@@ -70,4 +70,7 @@ jobs:
           RUNTIME_SERVICE_ACCOUNT: ${{ vars.GOOGLE_RUNTIME_SERVICE_ACCOUNT_WEB }}
           CLOUD_RUN_ACCESS: ${{ vars.GOOGLE_CLOUD_RUN_ACCESS }}
           TSCOMMIT_SERVICE_URL: ${{ steps.api.outputs.service_url }}
+          OIDC_ISSUER_URL: ${{ vars.OIDC_ISSUER_URL }}
+          OIDC_CLIENT_ID: ${{ vars.OIDC_CLIENT_ID }}
+          OIDC_REDIRECT_URL: ${{ vars.OIDC_REDIRECT_URL }}
         run: bash ./deploy.sh web
