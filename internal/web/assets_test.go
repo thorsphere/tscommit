@@ -21,7 +21,7 @@ import (
 )
 
 // expectedCSP is the exact Content-Security-Policy expected on all frontend asset responses.
-const expectedCSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+const expectedCSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 // failingResponseWriter is an http.ResponseWriter whose Write always fails,
 // used to verify error-logging behavior in webAsset without panicking.
@@ -92,7 +92,7 @@ func TestWebRoutes(t *testing.T) {
 		{"script redirects when unauthenticated", http.MethodGet, "/assets/app.js", false, http.StatusFound, "", nil, "/auth/login"},
 		{"page", http.MethodGet, "/", true, http.StatusOK, "text/html; charset=utf-8", []string{
 			`data-endpoint="` + api.GeneratePath + `"`, `data-max-bytes="` + strconv.Itoa(api.MaxBodyBytes) + `"`,
-			`href="/assets/app.css"`, `src="/assets/app.js"`, `id="sign-out"`,
+			`href="/assets/favicon.svg"`, `href="/assets/app.css"`, `src="/assets/app.js"`, `id="sign-out"`,
 			`<dl id="generation-details" aria-label="Generation statistics" hidden></dl>`,
 			`id="confidence" class="confidence" hidden`, `id="confidence-score"`,
 			`<meter id="confidence-meter" min="0" max="1"`, `aria-describedby="confidence-detail"`,
@@ -101,15 +101,24 @@ func TestWebRoutes(t *testing.T) {
 		{"stylesheet", http.MethodGet, "/assets/app.css", true, http.StatusOK, "text/css; charset=utf-8", []string{
 			"color-scheme:", `data-tier="very-low"`, `data-tier="low"`, `data-tier="moderate"`, `data-tier="high"`,
 			"#generation-details:not([hidden])", "flex-wrap: wrap", "font-variant-numeric: tabular-nums", "text-overflow: ellipsis",
-			".header-bar",
+			".header-bar", "a.button",
 		}, ""},
 		{"stylesheet HEAD", http.MethodHead, "/assets/app.css", true, http.StatusOK, "text/css; charset=utf-8", nil, ""},
 		{"script", http.MethodGet, "/assets/app.js", true, http.StatusOK, "text/javascript; charset=utf-8", []string{
 			"form.dataset.endpoint", "envelope?.findings", "showConfidence(envelope.confidence)",
 			"renderGenerationStats(diff, result)", "generationDetails.replaceChildren(...items)", "modelName.title = model",
-			`credentials: "same-origin"`, `/auth/logout`, "Your session has expired",
+			`credentials: "same-origin"`, `/auth/logout`, `/auth/signed-out`, "Could not sign out", "Your session has expired",
 		}, ""},
 		{"script HEAD", http.MethodHead, "/assets/app.js", true, http.StatusOK, "text/javascript; charset=utf-8", nil, ""},
+		{"favicon unauthenticated", http.MethodGet, "/assets/favicon.svg", false, http.StatusOK, "image/svg+xml", []string{"<svg", ">T</text>"}, ""},
+		{"favicon HEAD", http.MethodHead, "/assets/favicon.svg", false, http.StatusOK, "image/svg+xml", nil, ""},
+		{"signed-out page unauthenticated", http.MethodGet, "/auth/signed-out", false, http.StatusOK, "text/html; charset=utf-8", []string{
+			`href="/assets/favicon.svg"`, `href="/auth/signed-out.css"`, `href="/auth/login"`, "Signed out",
+		}, ""},
+		{"signed-out page HEAD", http.MethodHead, "/auth/signed-out", false, http.StatusOK, "text/html; charset=utf-8", nil, ""},
+		{"signed-out stylesheet unauthenticated", http.MethodGet, "/auth/signed-out.css", false, http.StatusOK, "text/css; charset=utf-8", []string{
+			"color-scheme:", "a.button",
+		}, ""},
 		{"old stylesheet route absent", http.MethodGet, "/assets/commit.css", true, http.StatusNotFound, "", nil, ""},
 		{"old script route absent", http.MethodGet, "/assets/commit.js", true, http.StatusNotFound, "", nil, ""},
 		{"unhandled page", http.MethodGet, "/missing", true, http.StatusNotFound, "", nil, ""},
