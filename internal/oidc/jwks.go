@@ -60,16 +60,22 @@ type jwksKey struct {
 
 // jwksCache caches parsed JWK public keys with TTL expiry and rate-limited forced refreshes.
 type jwksCache struct {
+	timeout     time.Duration      // The per-attempt timeout applied to JWKS HTTP requests.
 	mu          sync.RWMutex       // Guards keys, expiresAt, and lastRefresh.
 	keys        map[string]jwksKey // The cached keys indexed by kid.
 	expiresAt   time.Time          // The instant when the cached JWKS expires.
 	lastRefresh time.Time          // The instant of the last forced or scheduled refresh.
 }
 
-// newJWKSCache returns an empty JWKS cache.
-func newJWKSCache() *jwksCache {
+// newJWKSCache returns an empty JWKS cache using timeout per attempt.
+func newJWKSCache(timeout time.Duration) *jwksCache {
+	// Default non-positive timeouts so standalone callers still stay bounded.
+	if timeout <= 0 {
+		// Apply the package default per-attempt timeout.
+		timeout = defaultHTTPTimeout
+	}
 	// Start with an empty cache; the first lookup fetches from the provider.
-	return &jwksCache{}
+	return &jwksCache{timeout: timeout}
 }
 
 // lookup returns the key identified by kid from jwksURI, fetching the JWKS when
@@ -138,7 +144,7 @@ func (c *jwksCache) refresh(ctx context.Context, jwksURI string, expired bool) e
 	// Record the refresh attempt time to rate-limit consecutive forced refreshes.
 	c.lastRefresh = now
 	// Fetch the bounded JWKS JSON payload.
-	body, err := fetchJSON(ctx, jwksURI, "OIDC JWKS")
+	body, err := fetchJSON(ctx, jwksURI, "OIDC JWKS", c.timeout)
 	// Keep any previously cached keys intact when a refresh fails.
 	if err != nil {
 		// Return the sanitized fetch error.
