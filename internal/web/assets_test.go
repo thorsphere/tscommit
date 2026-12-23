@@ -63,53 +63,63 @@ func checkString(t *testing.T, field, got, want string) {
 	}
 }
 
-// TestWebRoutes verifies that the frontend serves the page and assets, exposes
-// local health, and uses a browser-facing endpoint instead of the upstream URL.
+// TestWebRoutes verifies that the frontend serves the page and assets behind
+// session auth, redirects unauthenticated page/asset requests to login, exposes
+// local health unauthenticated, and protects generation.
 func TestWebRoutes(t *testing.T) {
-	// Construct the frontend without an application token or provider key.
-	handler, err := web.NewHandler("https://upstream.example")
+	// Construct the frontend with a valid server-side token and OIDC authenticator.
+	handler, err := web.NewHandler("https://upstream.example", testAPIToken, newTestAuthenticator(t))
 	// Stop if the server could not be constructed.
 	if err != nil {
 		// Report the unexpected construction error.
 		t.Fatal(tserr.NilExpected(&tserr.NilExpectedArgs{Op: "NewHandler", Err: err}))
 	}
+	// Mint a valid signed session cookie for authenticated route checks.
+	sessionCookie := newTestSessionCookie(t, "user-123")
 	// Define frontend routes alongside boundaries that must remain unchanged.
 	cases := []struct {
 		name        string   // The scenario name.
 		method      string   // The HTTP request method.
 		path        string   // The HTTP request path.
+		authed      bool     // Whether to attach a valid session cookie.
 		status      int      // The expected response status.
 		contentType string   // The expected MIME type for a frontend response.
 		contains    []string // The expected response body fragments.
+		location    string   // The expected Location header on redirects.
 	}{
-		{"page", http.MethodGet, "/", http.StatusOK, "text/html; charset=utf-8", []string{
+		{"page redirects when unauthenticated", http.MethodGet, "/", false, http.StatusFound, "", nil, "/auth/login"},
+		{"stylesheet redirects when unauthenticated", http.MethodGet, "/assets/app.css", false, http.StatusFound, "", nil, "/auth/login"},
+		{"script redirects when unauthenticated", http.MethodGet, "/assets/app.js", false, http.StatusFound, "", nil, "/auth/login"},
+		{"page", http.MethodGet, "/", true, http.StatusOK, "text/html; charset=utf-8", []string{
 			`data-endpoint="` + api.GeneratePath + `"`, `data-max-bytes="` + strconv.Itoa(api.MaxBodyBytes) + `"`,
-			`href="/assets/app.css"`, `src="/assets/app.js"`, `type="password"`,
+			`href="/assets/app.css"`, `src="/assets/app.js"`, `id="sign-out"`,
 			`<dl id="generation-details" aria-label="Generation statistics" hidden></dl>`,
 			`id="confidence" class="confidence" hidden`, `id="confidence-score"`,
 			`<meter id="confidence-meter" min="0" max="1"`, `aria-describedby="confidence-detail"`,
-		}},
-		{"page HEAD", http.MethodHead, "/", http.StatusOK, "text/html; charset=utf-8", nil},
-		{"stylesheet", http.MethodGet, "/assets/app.css", http.StatusOK, "text/css; charset=utf-8", []string{
+		}, ""},
+		{"page HEAD", http.MethodHead, "/", true, http.StatusOK, "text/html; charset=utf-8", nil, ""},
+		{"stylesheet", http.MethodGet, "/assets/app.css", true, http.StatusOK, "text/css; charset=utf-8", []string{
 			"color-scheme:", `data-tier="very-low"`, `data-tier="low"`, `data-tier="moderate"`, `data-tier="high"`,
 			"#generation-details:not([hidden])", "flex-wrap: wrap", "font-variant-numeric: tabular-nums", "text-overflow: ellipsis",
-		}},
-		{"stylesheet HEAD", http.MethodHead, "/assets/app.css", http.StatusOK, "text/css; charset=utf-8", nil},
-		{"script", http.MethodGet, "/assets/app.js", http.StatusOK, "text/javascript; charset=utf-8", []string{
+			".header-bar",
+		}, ""},
+		{"stylesheet HEAD", http.MethodHead, "/assets/app.css", true, http.StatusOK, "text/css; charset=utf-8", nil, ""},
+		{"script", http.MethodGet, "/assets/app.js", true, http.StatusOK, "text/javascript; charset=utf-8", []string{
 			"form.dataset.endpoint", "envelope?.findings", "showConfidence(envelope.confidence)",
 			"renderGenerationStats(diff, result)", "generationDetails.replaceChildren(...items)", "modelName.title = model",
-		}},
-		{"script HEAD", http.MethodHead, "/assets/app.js", http.StatusOK, "text/javascript; charset=utf-8", nil},
-		{"old stylesheet route absent", http.MethodGet, "/assets/commit.css", http.StatusNotFound, "", nil},
-		{"old script route absent", http.MethodGet, "/assets/commit.js", http.StatusNotFound, "", nil},
-		{"unhandled page", http.MethodGet, "/missing", http.StatusNotFound, "", nil},
-		{"unhandled asset", http.MethodGet, "/assets/missing.js", http.StatusNotFound, "", nil},
-		{"page POST", http.MethodPost, "/", http.StatusMethodNotAllowed, "", nil},
-		{"frontend health", http.MethodGet, "/web/healthz", http.StatusOK, "", []string{"ok\n"}},
-		{"legacy frontend health route absent", http.MethodGet, "/healthz", http.StatusNotFound, "", nil},
-		{"proxy requires a bearer token", http.MethodPost, api.GeneratePath, http.StatusUnauthorized, "", nil},
-		{"proxy is POST only", http.MethodGet, api.GeneratePath, http.StatusMethodNotAllowed, "", nil},
-		{"old proxy route absent", http.MethodPost, "/api/commit-message", http.StatusNotFound, "", nil},
+			`credentials: "same-origin"`, `/auth/logout`, "Your session has expired",
+		}, ""},
+		{"script HEAD", http.MethodHead, "/assets/app.js", true, http.StatusOK, "text/javascript; charset=utf-8", nil, ""},
+		{"old stylesheet route absent", http.MethodGet, "/assets/commit.css", true, http.StatusNotFound, "", nil, ""},
+		{"old script route absent", http.MethodGet, "/assets/commit.js", true, http.StatusNotFound, "", nil, ""},
+		{"unhandled page", http.MethodGet, "/missing", true, http.StatusNotFound, "", nil, ""},
+		{"unhandled asset", http.MethodGet, "/assets/missing.js", true, http.StatusNotFound, "", nil, ""},
+		{"page POST", http.MethodPost, "/", true, http.StatusMethodNotAllowed, "", nil, ""},
+		{"frontend health", http.MethodGet, "/web/healthz", false, http.StatusOK, "", []string{"ok\n"}, ""},
+		{"legacy frontend health route absent", http.MethodGet, "/healthz", false, http.StatusNotFound, "", nil, ""},
+		{"proxy requires a session", http.MethodPost, api.GeneratePath, false, http.StatusUnauthorized, "", nil, ""},
+		{"proxy is POST only", http.MethodGet, api.GeneratePath, true, http.StatusMethodNotAllowed, "", nil, ""},
+		{"old proxy route absent", http.MethodPost, "/api/commit-message", true, http.StatusNotFound, "", nil, ""},
 	}
 	// Verify each route without opening a listener.
 	for _, tc := range cases {
@@ -117,12 +127,23 @@ func TestWebRoutes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// Capture the response in memory.
 			w := httptest.NewRecorder()
+			// Build the synthetic request.
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			// Attach a valid session cookie for authenticated cases.
+			if tc.authed {
+				req.AddCookie(sessionCookie)
+			}
 			// Dispatch the request through the real service mux.
-			handler.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
+			handler.ServeHTTP(w, req)
 			// Verify the response status.
 			if w.Code != tc.status {
 				// Report the unexpected status.
 				t.Errorf("status = %d, want %d", w.Code, tc.status)
+			}
+			// Verify redirect target when expected.
+			if tc.location != "" {
+				checkString(t, "Location", w.Header().Get("Location"), tc.location)
+				checkString(t, "Cache-Control", w.Header().Get("Cache-Control"), "no-store")
 			}
 			// Read the response contents once for all checks.
 			body := w.Body.String()
@@ -156,10 +177,14 @@ func TestWebRoutes(t *testing.T) {
 				// Compare the body to an empty string.
 				checkString(t, "HEAD body", body, "")
 			}
-			// Check that browser assets never direct the browser to the upstream host.
-			if strings.Contains(body, "upstream.example") {
-				// Report the leaked upstream origin.
-				t.Error("response exposes the upstream origin")
+			// Check that browser assets never direct the browser to the upstream host or leak the server token.
+			if strings.Contains(body, "upstream.example") || strings.Contains(body, testAPIToken) {
+				// Report the leaked upstream origin or token.
+				t.Error("response exposes the upstream origin or server token")
+			}
+			// Verify the removed password token input does not appear in HTML or JS.
+			if tc.authed && (tc.path == "/" || tc.path == "/assets/app.js") && (strings.Contains(body, `id="token"`) || strings.Contains(body, "tokenInput")) {
+				t.Error("response still references removed bearer token input")
 			}
 			// Verify expected content fragments without depending on formatting.
 			for _, want := range tc.contains {
@@ -192,7 +217,7 @@ func TestRegisterWebRoutesErrors(t *testing.T) {
 			// Replace the embedded template for this subtest.
 			t.Cleanup(web.SetWebHTML(tc.html))
 			// Attempt to build the frontend handler.
-			handler, err := web.NewHandler("https://upstream.example")
+			handler, err := web.NewHandler("https://upstream.example", testAPIToken, newTestAuthenticator(t))
 			// Require a startup error rather than serving a broken page.
 			if err == nil {
 				// Report the missing error.
