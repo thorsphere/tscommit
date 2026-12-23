@@ -75,6 +75,16 @@ func NewAuthenticator(cfg Config) (*Authenticator, error) {
 		// Use the default eight-hour session lifetime.
 		sessionTTL = defaultSessionTTL
 	}
+	// Default a zero HTTP timeout to the package default and reject negative durations.
+	httpTimeout := cfg.HTTPTimeout
+	if httpTimeout == 0 {
+		// Use the default 15-second per-attempt timeout.
+		httpTimeout = defaultHTTPTimeout
+	}
+	if httpTimeout < 0 {
+		// Report the invalid timeout without exposing internal values.
+		return nil, tserr.InvalidFormat(&tserr.InvalidFormatArgs{F: httpTimeoutEnv, Detail: "must be positive"})
+	}
 	// Parse the validated redirect URL to derive cookie security and same-origin checks.
 	redirectURL, err := url.Parse(cfg.RedirectURL)
 	// Fail closed if parsing unexpectedly fails.
@@ -93,13 +103,14 @@ func NewAuthenticator(cfg Config) (*Authenticator, error) {
 		// Return the sanitized cookie codec error.
 		return nil, err
 	}
-	// Store the normalized session TTL back on the copy.
+	// Store the normalized durations back on the copy.
 	cfg.SessionTTL = sessionTTL
+	cfg.HTTPTimeout = httpTimeout
 	// Return the ready-to-use Authenticator.
 	return &Authenticator{
 		cfg:            cfg,
-		discovery:      newDiscoveryCache(cfg.IssuerURL),
-		jwks:           newJWKSCache(),
+		discovery:      newDiscoveryCache(cfg.IssuerURL, httpTimeout),
+		jwks:           newJWKSCache(httpTimeout),
 		cookies:        cookies,
 		redirectOrigin: scheme + "://" + strings.ToLower(redirectURL.Host),
 	}, nil
@@ -114,8 +125,8 @@ func (a *Authenticator) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	doc, err := a.discovery.get(r.Context())
 	// Fail closed if provider discovery is unavailable or invalid.
 	if err != nil {
-		// Log a sanitized warning without exposing URLs or secrets.
-		tslog.Warn("OIDC discovery failed during login")
+		// Log the sanitized discovery failure without exposing URLs or secrets.
+		tslog.Warn("OIDC discovery failed during login: " + err.Error())
 		// Return a generic bad gateway response.
 		http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
 		// Stop before setting cookies or redirecting.
@@ -224,8 +235,8 @@ func (a *Authenticator) HandleCallback(w http.ResponseWriter, r *http.Request) {
 	// Resolve provider metadata for the token endpoint and JWKS URI.
 	doc, err := a.discovery.get(r.Context())
 	if err != nil {
-		// Log a sanitized warning without exposing URLs.
-		tslog.Warn("OIDC discovery failed during callback")
+		// Log the sanitized discovery failure without exposing URLs or secrets.
+		tslog.Warn("OIDC discovery failed during callback: " + err.Error())
 		// Return a generic bad gateway response.
 		http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
 		// Stop before exchanging the code.
@@ -337,8 +348,12 @@ func (a *Authenticator) exchangeCode(ctx context.Context, tokenEndpoint, code, c
 	form.Set("client_id", a.cfg.ClientID)
 	form.Set("client_secret", a.cfg.ClientSecret)
 	form.Set("code_verifier", codeVerifier)
-	// Construct the POST request bound to the caller context.
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
+	// Apply the per-attempt timeout while preserving any shorter caller deadline.
+	attemptCtx, cancel := context.WithTimeout(ctx, a.cfg.HTTPTimeout)
+	// Always release the per-attempt timer resources.
+	defer cancel()
+	// Construct the POST request bound to attemptCtx.
+	req, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		// Return a sanitized request construction error.
 		return "", tserr.InvalidFormat(&tserr.InvalidFormatArgs{F: "token_endpoint", Detail: "could not construct request"})
