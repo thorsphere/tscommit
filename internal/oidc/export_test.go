@@ -72,6 +72,12 @@ func NewTestDiscoveryCache(issuerURL string) *TestDiscoveryCache {
 	return &TestDiscoveryCache{inner: newDiscoveryCache(issuerURL, defaultHTTPTimeout)}
 }
 
+// NewTestDiscoveryCacheWithTimeout constructs a discovery cache wrapper for issuerURL with timeout.
+func NewTestDiscoveryCacheWithTimeout(issuerURL string, timeout time.Duration) *TestDiscoveryCache {
+	// Wrap a new internal discovery cache using the caller-supplied budget.
+	return &TestDiscoveryCache{inner: newDiscoveryCache(issuerURL, timeout)}
+}
+
 // Get fetches or returns cached discovery metadata.
 func (c *TestDiscoveryCache) Get(ctx context.Context) (TestDiscoveryDoc, error) {
 	// Delegate to the internal cache get method.
