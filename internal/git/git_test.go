@@ -73,8 +73,58 @@ func wantGitArgs(t *testing.T, got [][]string, want []string) {
 	}
 }
 
-// TestStagedDiff tests stagedDiff: pass-through, character truncation,
-// maxLen validation, the empty-staged error, and command failure.
+// TestStagedFiles verifies NUL-delimited staged path parsing, empty staging,
+// and git failure wrapping.
+func TestStagedFiles(t *testing.T) {
+	// Define the test cases.
+	cases := []struct {
+		name        string   // The scenario name.
+		out         string   // The fake git stdout output.
+		errOut      string   // The fake git stderr output.
+		err         error    // The fake git command error.
+		want        []string // The expected staged file paths.
+		wantErr     bool     // Whether an error is expected.
+		wantErrText string   // Text the returned error must contain.
+	}{
+		{"single file", "a.go\x00", "", nil, []string{"a.go"}, false, ""},
+		{"multiple files with spaces", "dir/first file.go\x00b.go\x00", "", nil, []string{"dir/first file.go", "b.go"}, false, ""},
+		{"empty output", "", "", nil, nil, true, "git staged changes"},
+		{"only null bytes", "\x00\x00", "", nil, nil, true, "git staged changes"},
+		{"command failure with stderr", "", "fatal: not a git repository\n", errors.New("exit status 128"), nil, true, "fatal: not a git repository"},
+	}
+	// Run the test cases.
+	for _, tc := range cases {
+		// Execute each case as a subtest.
+		t.Run(tc.name, func(t *testing.T) {
+			// Create a fake git returning the canned output and error.
+			fake := &fakeGit{out: tc.out, errOut: tc.errOut, err: tc.err}
+			// Swap the git seam for the duration of the subtest.
+			useFakeGit(t, fake)
+			// List the staged files.
+			got, err := git.StagedFiles(context.Background())
+			// Check the error presence against expectation.
+			if (err != nil) != tc.wantErr {
+				// Report any unexpected error presence mismatch.
+				t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "StagedFiles error", Actual: fmt.Sprintf("%v", err != nil), Want: fmt.Sprintf("%v", tc.wantErr)}))
+			}
+			// Check the parsed paths against expectation.
+			if !slices.Equal(got, tc.want) {
+				// Report any mismatch in parsed paths.
+				t.Errorf("StagedFiles = %q, want %q", got, tc.want)
+			}
+			// Verify the expected diagnostic text is present on failure.
+			if tc.wantErrText != "" && err != nil && !strings.Contains(err.Error(), tc.wantErrText) {
+				// Report missing diagnostic text.
+				t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "StagedFiles error text", Actual: err.Error(), Want: tc.wantErrText}))
+			}
+			// Verify git was invoked once with NUL-delimited staged name flags.
+			wantGitArgs(t, fake.args, []string{"diff", "--staged", "--name-only", "-z"})
+		})
+	}
+}
+
+// TestStagedDiff tests StagedDiff: pass-through, character truncation,
+// path and maxLen validation, the empty-staged error, and command failure.
 func TestStagedDiff(t *testing.T) {
 	// Define a long string.
 	long := strings.Repeat("x", 100)
@@ -83,6 +133,7 @@ func TestStagedDiff(t *testing.T) {
 	// Define the test cases.
 	cases := []struct {
 		name           string
+		path           string
 		out            string
 		errOut         string
 		err            error
@@ -92,21 +143,23 @@ func TestStagedDiff(t *testing.T) {
 		wantErrText    string
 		wantNoGitCalls bool // When set, git must not be invoked at all.
 	}{
-		{"passthrough", "diff --git a/x b/x\n", "", nil, maxDiffChars, "diff --git a/x b/x\n", false, "", false},
-		{"exact fit", "12345", "", nil, 5, "12345", false, "", false},
-		{"truncated", long, "", nil, 40, long[:40] + "\n... (truncated)", false, "", false},
+		{"passthrough", "x.go", "diff --git a/x b/x\n", "", nil, maxDiffChars, "diff --git a/x b/x\n", false, "", false},
+		{"exact fit", "x.go", "12345", "", nil, 5, "12345", false, "", false},
+		{"truncated", "x.go", long, "", nil, 40, long[:40] + "\n... (truncated)", false, "", false},
 		// Truncation counts characters: 3 runes fit exactly in 3.
-		{"exact fit multibyte", "ééé", "", nil, 3, "ééé", false, "", false},
+		{"exact fit multibyte", "x.go", "ééé", "", nil, 3, "ééé", false, "", false},
 		// Truncation cuts at the character boundary, never mid-rune.
-		{"truncated multibyte", "ééé", "", nil, 2, "éé" + "\n... (truncated)", false, "", false},
+		{"truncated multibyte", "x.go", "ééé", "", nil, 2, "éé" + "\n... (truncated)", false, "", false},
+		// An empty path is rejected before git runs.
+		{"empty path", "", "", "", nil, maxDiffChars, "", true, "git staged file path", true},
 		// A negative maxLen is rejected before git runs.
-		{"negative maxLen", "", "", nil, -1, "", true, "maxLen", true},
+		{"negative maxLen", "x.go", "", "", nil, -1, "", true, "maxLen", true},
 		// A zero maxLen truncates to just the marker; the diff is non-empty.
-		{"zero maxLen", "x", "", nil, 0, "\n... (truncated)", false, "", false},
-		{"empty staged", "", "", nil, maxDiffChars, "", true, "", false},
-		{"command failure", "", "", errors.New("exit status 128"), maxDiffChars, "", true, "", false},
+		{"zero maxLen", "x.go", "x", "", nil, 0, "\n... (truncated)", false, "", false},
+		{"empty staged", "x.go", "", "", nil, maxDiffChars, "", true, "", false},
+		{"command failure", "x.go", "", "", errors.New("exit status 128"), maxDiffChars, "", true, "", false},
 		// git's diagnostic text must survive into the wrapped error.
-		{"failure with stderr", "", "fatal: not a git repository\n", errors.New("exit status 128"), maxDiffChars, "", true, "fatal: not a git repository", false},
+		{"failure with stderr", "x.go", "", "fatal: not a git repository\n", errors.New("exit status 128"), maxDiffChars, "", true, "fatal: not a git repository", false},
 	}
 	// Run the tests.
 	for _, tc := range cases {
@@ -117,7 +170,7 @@ func TestStagedDiff(t *testing.T) {
 			// Swap the git seam for the duration of the test.
 			useFakeGit(t, fake)
 			// Run the staged diff.
-			got, err := git.StagedDiff(context.Background(), tc.maxLen)
+			got, err := git.StagedDiff(context.Background(), tc.path, tc.maxLen)
 			// if the error state doesn't match, the test fails
 			if (err != nil) != tc.wantErr {
 				t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "StagedDiff error", Actual: fmt.Sprintf("%v", err != nil), Want: fmt.Sprintf("%v", tc.wantErr)}))
@@ -128,13 +181,13 @@ func TestStagedDiff(t *testing.T) {
 			}
 			// if the invocation expectation is wrong, the test fails
 			if tc.wantNoGitCalls {
-				// The guard must reject maxLen without invoking git.
+				// The guard must reject invalid inputs without invoking git.
 				if len(fake.args) != 0 {
 					t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "git args", Actual: fmt.Sprintf("%v", fake.args), Want: "no calls"}))
 				}
 			} else {
 				// if the git invocation is wrong, the test fails
-				wantArgs := []string{"diff", "--staged", "-W"}
+				wantArgs := []string{"diff", "--staged", "-W", "--", ":(top)" + tc.path}
 				wantGitArgs(t, fake.args, wantArgs)
 			}
 			// if the diagnostic text is missing from the error, the test fails
@@ -153,16 +206,19 @@ func TestCommit(t *testing.T) {
 	failure := errors.New("exit status 1")
 	// Define the test cases.
 	cases := []struct {
-		name    string // The case name.
-		out     string // The Git stdout text.
-		err     error  // The Git command error.
-		wantLog string // The expected Info summary, or empty for no record.
+		name          string // The case name.
+		path          string // The file path passed to Commit.
+		out           string // The Git stdout text.
+		err           error  // The Git command error.
+		wantLog       string // The expected Info summary, or empty for no record.
+		wantEmptyPath bool   // Whether Commit must reject an empty path before running git.
 	}{
-		{"summary", summary + "\n", nil, summary},
-		{"empty stdout", "", nil, ""},
-		{"blank stdout", " \n", nil, ""},
-		{"failure with stdout", "nothing to commit\n", failure, ""},
-		{"failure without stdout", "", failure, ""},
+		{"summary", "x.go", summary + "\n", nil, summary, false},
+		{"empty stdout", "x.go", "", nil, "", false},
+		{"blank stdout", "x.go", " \n", nil, "", false},
+		{"failure with stdout", "x.go", "nothing to commit\n", failure, "", false},
+		{"failure without stdout", "x.go", "", failure, "", false},
+		{"empty path", "", "", nil, "", true},
 	}
 	// Run the tests.
 	for _, tc := range cases {
@@ -180,7 +236,22 @@ func TestCommit(t *testing.T) {
 				logs = append(logs, msg)
 			}))
 			// Run the commit.
-			err := git.Commit(context.Background(), "feat: xyz")
+			err := git.Commit(context.Background(), tc.path, "feat: xyz")
+			// Handle empty-path rejection separately from git execution cases.
+			if tc.wantEmptyPath {
+				// Expect an error naming the empty commit file path.
+				if err == nil {
+					t.Error(tserr.NilFailed("Commit"))
+				} else if !strings.Contains(err.Error(), "git commit file path") {
+					t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "Commit error text", Actual: err.Error(), Want: "git commit file path"}))
+				}
+				// Verify git was never invoked.
+				if len(fake.args) != 0 {
+					t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "git args", Actual: fmt.Sprintf("%v", fake.args), Want: "no calls"}))
+				}
+				// Skip the execution assertions below.
+				return
+			}
 			// Check that success returns no error and a failure preserves its cause and diagnostic.
 			switch {
 			case tc.err == nil && err != nil:
@@ -202,8 +273,8 @@ func TestCommit(t *testing.T) {
 			if !slices.Equal(logs, wantLogs) {
 				t.Errorf("Commit logs = %q, want %q", logs, wantLogs)
 			}
-			// Verify that Git received the original commit arguments.
-			wantGitArgs(t, fake.args, []string{"commit", "-m", "feat: xyz"})
+			// Verify that Git received the path-scoped commit arguments.
+			wantGitArgs(t, fake.args, []string{"commit", "-m", "feat: xyz", "--", ":(top)" + tc.path})
 		})
 	}
 }
