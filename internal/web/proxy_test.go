@@ -84,6 +84,8 @@ func TestProxyGeneration(t *testing.T) {
 		{name: "success with generation metadata", upStatus: 200, upBody: `{"Envelope":{"findings":["feat(web): add frontend"],"confidence":0.9},"Model":"provider/model","ReasoningEffort":"low","Usage":{"TotalTokens":412,"Cost":0.00031},"Elapsed":2400000000}`, wantStatus: 200, wantModel: "provider/model", wantFields: []string{`"ReasoningEffort":"low"`, `"TotalTokens":412`, `"Cost":0.00031`, `"Elapsed":2400000000`}},
 		{name: "success with Origin only", fetchSite: "-", origin: "https://web.example.test", upStatus: 200, upBody: valid, wantStatus: 200},
 		{name: "success with Sec-Fetch-Site only", fetchSite: "same-origin", origin: "-", upStatus: 200, upBody: valid, wantStatus: 200},
+		{name: "success with same-origin Sec-Fetch-Site and null Origin", fetchSite: "same-origin", origin: "null", upStatus: 200, upBody: valid, wantStatus: 200},
+		{name: "null Origin without Sec-Fetch-Site rejected", fetchSite: "-", origin: "null", wantStatus: 403},
 		{name: "success without model", upStatus: 200, upBody: valid, wantStatus: 200},
 		{name: "exact limit", body: strings.Repeat(" ", api.MaxBodyBytes-len(body)) + body, upStatus: 200, upBody: valid, wantStatus: 200},
 		{name: "missing session cookie", noSession: true, wantStatus: 401},
