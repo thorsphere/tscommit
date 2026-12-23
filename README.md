@@ -64,14 +64,19 @@ frontend provides a browser interface for generating and copying messages.
 
 ## How It Works
 
-1. Read the staged diff and truncate it if needed.
-2. Send the diff to `POST /commit/generate` with the service bearer token.
-  The service calls the AI provider, validates the generated message, and
-  returns the message and completion metadata.
-3. Display the generated message and model confidence. If the unrounded
-  confidence is at least 75%, create the git commit without prompting.
-  Otherwise, ask the user to **commit**, **edit**, **regenerate**, or
-  **cancel**. The same threshold applies to regenerated messages.
+1. List the staged files (`git diff --staged --name-only -z`).
+2. For each staged file, one by one:
+   - Read that file's staged diff (`git diff --staged -W -- <path>`) and
+     truncate it if needed.
+   - Send the diff to `POST /commit/generate` with the service bearer
+     token. The service calls the AI provider, validates the generated
+     message, and returns the message and completion metadata.
+   - Display the file progress header (`[i/N] <path>`), the generated
+     message, and model confidence. If the unrounded confidence is at
+     least 75%, create the git commit for that file without prompting.
+     Otherwise, ask the user to **commit**, **edit**, **regenerate**, or
+     **cancel** (canceling stops the run; earlier files stay committed).
+     The same threshold applies to regenerated messages.
 
 ---
 
@@ -137,9 +142,12 @@ Apply this commit? [Y/e/r/n] (Y=commit, e=edit, r=regenerate, n=cancel):
 
 ### Browser frontend
 
-Open `/` on the running web frontend in your browser. Enter the API's
-application bearer token (`API_TOKEN`, the same value the CLI uses as
-`TSCOMMIT_API_TOKEN`) and paste the output of `git diff --staged -W`.
+Open `/` on the running web frontend in your browser. Unauthenticated requests
+redirect to `/auth/login`, which signs you in through Pocket ID using
+Authorization Code Flow with PKCE (`S256`). Access is controlled by Pocket
+ID's Allowed User Groups on the configured OIDC client. Once signed in, paste
+the output of `git diff --staged -W` and click **Generate message** — no
+manual bearer token entry is required.
 The statistics strip above the message shows the diff character count,
 serving model, total tokens, USD cost, and elapsed completion time when
 available. The pill beside the model shows the configured reasoning effort,
@@ -151,27 +159,36 @@ Low, Moderate, or High). The score reflects how clearly the diff conveys
 intent, not whether the message is correct.
 Review the message before copying it into your Git workflow; the browser
 does not create a commit. If the encoded request exceeds 128 KiB, send a
-smaller diff.
+smaller diff. Use **Sign out** to clear the session cookie and return to
+`/auth/login`.
 
-The browser calls `POST /commit/generate` on `cmd/web`. The frontend
-forwards the request and bearer token to the same path on the separately
-configured `cmd/srv` service, which authenticates the request and calls the
-configured AI provider. No CORS configuration is needed. The frontend doesn't
-store the token in browser storage or need the provider key. Use HTTPS
-remotely and remove secrets from the diff before submitting it. The page
-doesn't require the API token to load; Cloud Run access restrictions still
-apply.
+The browser sends same-origin requests with its signed session cookie to
+`POST /commit/generate` on `cmd/web`. `cmd/web` validates the session and
+CSRF headers (`Sec-Fetch-Site` / `Origin`), injects `API_TOKEN` server-side,
+and forwards the request to `cmd/srv`, which calls the configured AI provider.
+No CORS configuration is needed. `OPENROUTER_API_KEY` remains strictly on
+`cmd/srv`, and neither `API_TOKEN` nor OIDC secrets are ever exposed to the
+browser. Use HTTPS remotely (required; loopback HTTP is allowed only for local
+development) and remove secrets from the diff before submitting it.
 
-For local use, set `API_TOKEN` and `OPENROUTER_API_KEY` in the API terminal
-only, then start the API with an explicit model and reasoning effort and
-start the frontend in a separate terminal:
+For local use, configure a Pocket ID confidential client with PKCE enabled and
+callback URL `http://localhost:8080/id/callback`, then start both services in
+separate terminals:
 
 ```sh
 # API terminal
-PORT=8081 MODEL=google/gemini-helium REASONING_EFFORT=low go run ./cmd/srv
+PORT=8081 API_TOKEN=local-dev-token OPENROUTER_API_KEY=your-key MODEL=google/gemini-helium REASONING_EFFORT=low go run ./cmd/srv
 
-# Frontend terminal (no secrets required)
-PORT=8080 TSCOMMIT_SERVICE_URL=http://127.0.0.1:8081 go run ./cmd/web
+# Frontend terminal
+PORT=8080 \
+TSCOMMIT_SERVICE_URL=http://127.0.0.1:8081 \
+API_TOKEN=local-dev-token \
+OIDC_ISSUER_URL=https://id.example.com \
+OIDC_CLIENT_ID=your-pocketid-client-id \
+OIDC_CLIENT_SECRET=your-pocketid-client-secret \
+OIDC_REDIRECT_URL=http://localhost:8080/id/callback \
+OIDC_SESSION_SECRET="$(openssl rand -base64 32)" \
+go run ./cmd/web
 ```
 
 Open <http://localhost:8080>.
@@ -199,8 +216,13 @@ files.
 | :--- | :--- | :--- |
 | `TSCOMMIT_SERVICE_URL` | CLI and frontend | Base HTTPS URL of the deployed API (no path, query, or fragment). Both append `/commit/generate`. The frontend also accepts loopback HTTP (`localhost`, `127.0.0.1`, `::1`) for local development. |
 | `TSCOMMIT_API_TOKEN` | CLI | Application bearer token. Use the same value as `API_TOKEN` on the deployed service. |
-| `API_TOKEN` | Service | Application bearer token accepted by the service. |
+| `API_TOKEN` | Service and frontend | Application bearer token accepted by `cmd/srv` and injected server-side by `cmd/web` when proxying `POST /commit/generate`. |
 | `OPENROUTER_API_KEY` | Service and direct library users | OpenRouter credential. Keep it out of the CLI and frontend environments. |
+| `OIDC_ISSUER_URL` | Frontend | Exact Pocket ID issuer URL (HTTPS required; loopback HTTP allowed locally; no credentials, query, or fragment). |
+| `OIDC_CLIENT_ID` | Frontend | Client ID of the Pocket ID confidential OIDC client. |
+| `OIDC_CLIENT_SECRET` | Frontend | Client secret of the Pocket ID confidential OIDC client (mounted from `tscommit_web_pocketid_client_secret`). |
+| `OIDC_REDIRECT_URL` | Frontend | Registered callback URL (`<web-origin>/id/callback`). |
+| `OIDC_SESSION_SECRET` | Frontend | Secret of at least 32 bytes used to derive AES-256-GCM transaction and HMAC-SHA256 session cookie keys (mounted from `tscommit_web_pocketid_session_secret`). |
 | `MODEL` | Service | OpenRouter model identifier. Direct library users can set this variable or call `WithModel`. |
 | `REASONING_EFFORT` | Service | Explicit reasoning effort (for example, `low` or `none`). Direct library users can set this variable or call `WithReasoningEffort`. |
 | `PORT` | Service and frontend | TCP port bound by `cmd/srv` and `cmd/web` (provided by Cloud Run; set explicitly for local runs). |
@@ -258,22 +280,39 @@ disable the Cloud Run Invoker IAM check and fail if the API's
 without credentials. Ingress must allow requests from the GitHub runner.
 `POST /commit/generate` still requires the application's `API_TOKEN`.
 The CLI and frontend forward only the application token, not a Cloud Run IAM
-identity token, so they require an API endpoint reachable without a separate
-Cloud Run Invoker IAM check. The API's application token remains required.
+identity token, so they re (`staging` and `production`), set:
 
-#### Configure the frontend deployment
+- `GOOGLE_SERVICE_NAME_WEB` to a Cloud Run service name distinct from `GOOGLE_SERVICE_NAME`.
+- `GOOGLE_RUNTIME_SERVICE_ACCOUNT_WEB` to a separate runtime service account, and grant the deployer permission to act as it (`roles/iam.serviceAccountUser`).
+- `OIDC_ISSUER_URL` to the exact Pocket ID issuer URL.
+- `OIDC_CLIENT_ID` to the Pocket ID client ID.
+- `OIDC_REDIRECT_URL` to `<web-origin>/id/callback`.
 
-In each GitHub environment, set `GOOGLE_SERVICE_NAME_WEB` to a Cloud Run
-service name distinct from `GOOGLE_SERVICE_NAME`. Set
-`GOOGLE_RUNTIME_SERVICE_ACCOUNT_WEB` to a separate runtime service account
-without Secret Manager access, and grant the deployer permission to act as it
-(`roles/iam.serviceAccountUser`). Only the API receives secret bindings.
+In GCP Secret Manager for each environment, create:
+
+- `tscommit_web_pocketid_client_secret` containing the Pocket ID confidential client secret.
+- `tscommit_web_pocketid_session_secret` containing at least 32 random bytes (for example, `openssl rand -base64 32`).
+
+Grant `GOOGLE_RUNTIME_SERVICE_ACCOUNT_WEB` `roles/secretmanager.secretAccessor`
+on `tscommit_api_token`, `tscommit_web_pocketid_client_secret`, and
+`tscommit_web_pocketid_session_secret`. Do **not** grant it access to
+`tscommit_openrouter_api_key`.
+
+In Pocket ID, configure a confidential OIDC client with PKCE enabled, callback
+URL `<web-origin>/id/callback`, and Allowed User Groups restricting who may
+sign in.
 
 The workflow deploys `cmd/srv` first, then deploys `cmd/web` with the API's
 Cloud Run URL as `TSCOMMIT_SERVICE_URL`. Both services reuse the project,
 region, and deployer identity. Set `GOOGLE_ARTIFACT_REPOSITORY` to share one
 Artifact Registry repository; otherwise, each deployment uses a repository
 named after its service, so provision both repositories.
+
+Open the frontend service URL, not the API URL. The frontend's `/web/healthz`
+probe stays unauthenticated and does not contact the API. Use this path on
+Cloud Run because Google's frontend can intercept the bare `/healthz` path.
+Use `public` for browser-based generation: with `private`, the frontend does
+not send the Google identity token that Cloud Run would require on the API
 
 Open the frontend service URL, not the API URL. The frontend's `/web/healthz`
 probe does not contact the API. Use this path on Cloud Run because Google's
