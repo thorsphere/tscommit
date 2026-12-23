@@ -67,12 +67,52 @@ func gitErr(err error, stderr string) error {
 	return fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr))
 }
 
-// stagedDiff returns the staged diff, truncated to the first maxLen
+// StagedFiles returns the staged file paths in git index order, or an error
+// when listing fails or nothing is staged. Paths are parsed from
+// NUL-delimited output so filenames containing spaces or special characters
+// are preserved verbatim.
+func StagedFiles(ctx context.Context) ([]string, error) {
+	// Capture NUL-delimited staged paths from git diff.
+	var out bytes.Buffer
+	// Run git diff against the staging area to list changed file paths.
+	if err := runGit(ctx, &out, io.Discard, "diff", "--staged", "--name-only", "-z"); err != nil {
+		// Wrap the failure with git diff context.
+		return nil, tserr.Op(&tserr.OpArgs{Op: "diff", Fn: "git", Err: err})
+	}
+	// Reject an empty staging area before splitting.
+	if out.Len() == 0 {
+		// Return an empty error when no staged files exist.
+		return nil, tserr.Empty("git staged changes")
+	}
+	// Split on NUL bytes and discard the trailing empty segment.
+	var files []string
+	// Keep every non-empty path in the order reported by git.
+	for _, entry := range strings.Split(out.String(), "\x00") {
+		// Skip empty segments produced by the trailing NUL delimiter.
+		if entry != "" {
+			// Append the staged file path.
+			files = append(files, entry)
+		}
+	}
+	// Guard against output consisting solely of NUL bytes.
+	if len(files) == 0 {
+		// Return an empty error when no valid paths were parsed.
+		return nil, tserr.Empty("git staged changes")
+	}
+	// Return the staged file paths and no error.
+	return files, nil
+}
+
+// StagedDiff returns the staged diff for path, truncated to the first maxLen
 // characters when it is longer, with a truncation marker appended.
 // Truncation counts characters (runes), matching the display-length
-// convention used by validateMessage. It returns an error if nothing is
-// staged or if maxLen is negative.
-func StagedDiff(ctx context.Context, maxLen int) (string, error) {
+// convention used by validateMessage. It returns an error if path is empty,
+// nothing is staged for path, or maxLen is negative.
+func StagedDiff(ctx context.Context, path string, maxLen int) (string, error) {
+	// If path is empty, return an error before invoking git.
+	if path == "" {
+		return "", tserr.Empty("git staged file path")
+	}
 	// If maxLen is negative, return an error.
 	if maxLen < 0 {
 		return "", tserr.Higher(&tserr.HigherArgs{Var: "maxLen", Actual: int64(maxLen), LowerBound: 0})
@@ -80,8 +120,8 @@ func StagedDiff(ctx context.Context, maxLen int) (string, error) {
 	// Capture the diff from git using the flags --staged and -W. stderr is
 	// discarded: runGit attaches any diagnostic text to the returned error.
 	var outDiff bytes.Buffer
-	// Run git diff against the staging area with full function context.
-	if err := runGit(ctx, &outDiff, io.Discard, "diff", "--staged", "-W"); err != nil {
+	// Run git diff against the staging area for path relative to the repo root.
+	if err := runGit(ctx, &outDiff, io.Discard, "diff", "--staged", "-W", "--", ":(top)"+path); err != nil {
 		return "", tserr.Op(&tserr.OpArgs{Op: "diff", Fn: "git", Err: err})
 	}
 	// If the diff is empty, return an empty string and an error.
@@ -104,12 +144,17 @@ func StagedDiff(ctx context.Context, maxLen int) (string, error) {
 // logCommitOutput logs the successful Git summary at Info level.
 var logCommitOutput = tslog.Info
 
-// Commit creates a git commit with the message msg and logs its stdout at Info level.
-func Commit(ctx context.Context, msg string) error {
+// Commit creates a git commit containing only path with the message msg and
+// logs its stdout at Info level. It returns an error if path is empty.
+func Commit(ctx context.Context, path, msg string) error {
+	// Reject an empty path so commit is always scoped to a single file.
+	if path == "" {
+		return tserr.Empty("git commit file path")
+	}
 	// Capture stdout while keeping Git and hook diagnostics on stderr live.
 	var stdout bytes.Buffer
-	// Run the commit and retain any stdout diagnostic on failure.
-	if err := runGit(ctx, &stdout, os.Stderr, "commit", "-m", msg); err != nil {
+	// Run the commit scoped to path relative to the repo root and retain any stdout diagnostic on failure.
+	if err := runGit(ctx, &stdout, os.Stderr, "commit", "-m", msg, "--", ":(top)"+path); err != nil {
 		// Wrap the failure with the command context and any stdout diagnostic.
 		return tserr.Op(&tserr.OpArgs{Op: "commit", Fn: "git", Err: gitErr(err, strings.TrimSpace(stdout.String()))})
 	}
