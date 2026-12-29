@@ -224,6 +224,7 @@ files.
 | `OIDC_REDIRECT_URL` | Frontend | Registered callback URL (`<web-origin>/id/callback`). |
 | `OIDC_SESSION_SECRET` | Frontend | Secret of at least 32 bytes used to derive AES-256-GCM transaction and HMAC-SHA256 session cookie keys (mounted from `tscommit_web_pocketid_session_secret`). |
 | `OIDC_HTTP_TIMEOUT_SECONDS` | no (Frontend) | Total timeout budget in seconds (`1`–`300`) for outbound OIDC discovery, JWKS, and token exchange requests. Defaults to `30`. Discovery and JWKS automatically retry transient failures (`5xx`, network/timeout errors) with exponential backoff (`1s` → `2s` → `4s`, capped at `5s`) until the budget is exhausted. |
+| `OIDC_COOKIE_PREFIX` | no (Frontend) | Prefix for the login transaction and session cookie names (`1`–`32` ASCII letters, digits, underscores, or hyphens; must not start with `__Host-` or `__Secure-`). Defaults to `tsoidc`. |
 | `MODEL` | Service | OpenRouter model identifier. Direct library users can set this variable or call `WithModel`. |
 | `REASONING_EFFORT` | Service | Explicit reasoning effort (for example, `low` or `none`). Direct library users can set this variable or call `WithReasoningEffort`. |
 | `PORT` | Service and frontend | TCP port bound by `cmd/srv` and `cmd/web` (provided by Cloud Run; set explicitly for local runs). |
