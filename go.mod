@@ -8,6 +8,7 @@ require (
 	github.com/thorsphere/tsaiclient v1.0.6
 	github.com/thorsphere/tserr v1.22.0
 	github.com/thorsphere/tslog v1.4.2
+	github.com/thorsphere/tsoidc v1.0.0
 )
 
 require (
