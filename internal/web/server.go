@@ -15,11 +15,11 @@ import (
 	"strings"  // Import the strings package for checking the configured origin.
 	"time"     // Import the time package for timeout margins.
 
-	"github.com/thorsphere/lpsrv"                  // Import the lpsrv package for Cloud Run and health handling.
-	"github.com/thorsphere/tscommit"               // Import the tscommit package for the generation time budget.
-	"github.com/thorsphere/tscommit/internal/api"  // Import the api package for the upstream generation path.
-	"github.com/thorsphere/tscommit/internal/oidc" // Import the oidc package for authentication handlers and middleware.
-	"github.com/thorsphere/tserr"                  // Import the tserr package for configuration errors.
+	"github.com/thorsphere/lpsrv"                 // Import the lpsrv package for Cloud Run and health handling.
+	"github.com/thorsphere/tscommit"              // Import the tscommit package for the generation time budget.
+	"github.com/thorsphere/tscommit/internal/api" // Import the api package for the upstream generation path.
+	"github.com/thorsphere/tserr"                 // Import the tserr package for configuration errors.
+	"github.com/thorsphere/tsoidc"                // Import the tsoidc package for authentication handlers and middleware.
 )
 
 // Frontend health route, auth routes, environment variables, and request budgets.
@@ -86,7 +86,7 @@ func redirectToLogin(w http.ResponseWriter, r *http.Request) {
 // NewHandler returns the frontend routes for origin secured by auth and
 // backed by apiToken, or an error if any configuration argument is invalid or
 // the embedded page cannot be rendered.
-func NewHandler(origin, apiToken string, auth *oidc.Authenticator) (http.Handler, error) {
+func NewHandler(origin, apiToken string, auth *tsoidc.Authenticator) (http.Handler, error) {
 	// Validate the upstream origin and build the target generation endpoint.
 	endpoint, err := parseUpstreamEndpoint(origin)
 	// Fail construction when the origin violates the transport or URL contract.
@@ -145,14 +145,14 @@ func RunContext(ctx context.Context) error {
 		return err
 	}
 	// Load and validate OIDC configuration from the environment.
-	oidcCfg, err := oidc.ConfigFromEnv()
+	oidcCfg, err := tsoidc.ConfigFromEnv()
 	// Fail startup when any OIDC setting is missing or invalid.
 	if err != nil {
 		// Return the sanitized OIDC configuration failure.
 		return err
 	}
 	// Construct the OIDC authenticator before registering routes.
-	auth, err := oidc.NewAuthenticator(oidcCfg)
+	auth, err := tsoidc.NewAuthenticator(oidcCfg)
 	// Fail startup if the authenticator cannot be initialized.
 	if err != nil {
 		// Return the sanitized authenticator construction failure.

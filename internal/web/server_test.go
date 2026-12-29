@@ -20,10 +20,10 @@ import (
 	"testing"           // Import the testing package for table-driven cases.
 	"time"              // Import the time package for test session expiration timestamps.
 
-	"github.com/thorsphere/lpsrv"                  // Import the lpsrv package for the runtime options type.
-	"github.com/thorsphere/tscommit/internal/oidc" // Import the oidc package for authenticator construction.
-	"github.com/thorsphere/tscommit/internal/web"  // Import the web package and lifecycle seam.
-	"github.com/thorsphere/tserr"                  // Import the tserr package for assertions.
+	"github.com/thorsphere/lpsrv"                 // Import the lpsrv package for the runtime options type.
+	"github.com/thorsphere/tscommit/internal/web" // Import the web package and lifecycle seam.
+	"github.com/thorsphere/tserr"                 // Import the tserr package for assertions.
+	"github.com/thorsphere/tsoidc"                // Import the tsoidc package for authenticator construction.
 )
 
 // Shared test constants for the frontend's server-side token and OIDC configuration.
@@ -37,9 +37,9 @@ const (
 )
 
 // newTestAuthenticator returns a valid HTTPS OIDC authenticator for web tests.
-func newTestAuthenticator(t *testing.T) *oidc.Authenticator {
+func newTestAuthenticator(t *testing.T) *tsoidc.Authenticator {
 	t.Helper()
-	auth, err := oidc.NewAuthenticator(oidc.Config{
+	auth, err := tsoidc.NewAuthenticator(tsoidc.Config{
 		IssuerURL:     testIssuerURL,
 		ClientID:      testClientID,
 		ClientSecret:  testClientSecret,
@@ -48,17 +48,17 @@ func newTestAuthenticator(t *testing.T) *oidc.Authenticator {
 		SessionTTL:    time.Hour,
 	})
 	if err != nil {
-		t.Fatal(tserr.NilExpected(&tserr.NilExpectedArgs{Op: "oidc.NewAuthenticator", Err: err}))
+		t.Fatal(tserr.NilExpected(&tserr.NilExpectedArgs{Op: "tsoidc.NewAuthenticator", Err: err}))
 	}
 	return auth
 }
 
-// newTestSessionCookie mints a signed __Host-tscommit_session cookie matching
-// internal/oidc/cookie.go so web handler tests stay in-process with no sockets.
+// newTestSessionCookie mints a signed __Host-tsoidc_session cookie matching
+// github.com/thorsphere/tsoidc so web handler tests stay in-process with no sockets.
 func newTestSessionCookie(t *testing.T, sub string) *http.Cookie {
 	t.Helper()
 	keyMAC := hmac.New(sha256.New, []byte(testSessionSecret))
-	keyMAC.Write([]byte("tscommit-oidc-session-v1"))
+	keyMAC.Write([]byte("tsoidc-session-v1"))
 	key := keyMAC.Sum(nil)
 
 	raw, err := json.Marshal(struct {
@@ -73,10 +73,10 @@ func newTestSessionCookie(t *testing.T, sub string) *http.Cookie {
 	}
 	payload := base64.RawURLEncoding.EncodeToString(raw)
 	sigMAC := hmac.New(sha256.New, key)
-	sigMAC.Write([]byte("__Host-tscommit_session."))
+	sigMAC.Write([]byte("__Host-tsoidc_session."))
 	sigMAC.Write([]byte(payload))
 	return &http.Cookie{
-		Name:  "__Host-tscommit_session",
+		Name:  "__Host-tsoidc_session",
 		Value: payload + "." + base64.RawURLEncoding.EncodeToString(sigMAC.Sum(nil)),
 	}
 }
@@ -98,10 +98,10 @@ func TestNewHandler(t *testing.T) {
 	auth := newTestAuthenticator(t)
 	// Cover supported origins, case normalization, port bounds, and disallowed URL components.
 	cases := []struct {
-		origin string              // The configured API origin.
-		token  string              // The configured server-side API bearer token.
-		auth   *oidc.Authenticator // The configured OIDC authenticator.
-		valid  bool                // Whether startup should accept the configuration.
+		origin string                // The configured API origin.
+		token  string                // The configured server-side API bearer token.
+		auth   *tsoidc.Authenticator // The configured OIDC authenticator.
+		valid  bool                  // Whether startup should accept the configuration.
 	}{
 		{"https://upstream.example/", testAPIToken, auth, true},
 		{"https://upstream.example:443", testAPIToken, auth, true},

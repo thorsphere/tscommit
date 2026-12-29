@@ -16,10 +16,10 @@ import (
 	"net/http"      // Import the net/http package to register and serve frontend routes.
 	"strconv"       // Import the strconv package to format exact Content-Length headers.
 
-	"github.com/thorsphere/tscommit/internal/api"  // Import the api package for the generation route and size limit.
-	"github.com/thorsphere/tscommit/internal/oidc" // Import the oidc package for session middleware.
-	"github.com/thorsphere/tserr"                  // Import the tserr package to contextualize frontend errors.
-	"github.com/thorsphere/tslog"                  // Import the tslog package for structured response write diagnostics.
+	"github.com/thorsphere/tscommit/internal/api" // Import the api package for the generation route and size limit.
+	"github.com/thorsphere/tserr"                 // Import the tserr package to contextualize frontend errors.
+	"github.com/thorsphere/tslog"                 // Import the tslog package for structured response write diagnostics.
+	"github.com/thorsphere/tsoidc"                // Import the tsoidc package for session middleware.
 )
 
 // Static asset routes and Content Security Policy applied to all frontend responses.
@@ -65,7 +65,7 @@ type webConfig struct {
 
 // registerWebRoutes installs the frontend routes on mux behind auth, or returns
 // an error if the embedded page template cannot be parsed or rendered.
-func registerWebRoutes(mux *http.ServeMux, auth *oidc.Authenticator) error {
+func registerWebRoutes(mux *http.ServeMux, auth *tsoidc.Authenticator) error {
 	// Parse the page so invalid markup expressions fail at startup.
 	page, err := template.New("index").Parse(webHTML)
 	// Check whether the page parsed successfully.
