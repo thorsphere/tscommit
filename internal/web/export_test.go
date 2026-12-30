@@ -55,9 +55,3 @@ func SetWebHTML(html string) func() {
 		webHTML = old
 	}
 }
-
-// WebAsset exposes webAsset for unit tests verifying response write handling.
-func WebAsset(contentType, content string) http.HandlerFunc {
-	// Delegate directly to the unexported asset handler constructor.
-	return webAsset(contentType, content)
-}
