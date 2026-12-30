@@ -10,11 +10,13 @@ This repository is developed using AI-assisted engineering with strict human ove
 - **Layout:** Component-specific logic lives in `internal/` packages; binaries
   under `cmd/` are thin entry points. Current mapping: `cmd/srv` (Cloud Run
   API) → `internal/srv` (HTTP server); `cmd/web` (Cloud Run frontend) →
-  `internal/web` (browser UI and API forwarding) + `github.com/thorsphere/tsoidc`
-  (Pocket ID OIDC authentication and stateless cookies); `cmd/cli` (CLI helper) →
-  `internal/cli` (interactive workflow) + `internal/git` (git subprocess
-  layer); `internal/api` holds the HTTP contract shared by `internal/srv`,
-  `internal/web`, and `internal/cli`. The root package stays component-agnostic.
+  `internal/web` (browser UI and API forwarding) + `github.com/thorsphere/tsweb`
+  (shared web shell, security headers, and CSRF protection) +
+  `github.com/thorsphere/tsoidc` (Pocket ID OIDC authentication and stateless
+  cookies); `cmd/cli` (CLI helper) → `internal/cli` (interactive workflow) +
+  `internal/git` (git subprocess layer); `internal/api` holds the HTTP contract
+  shared by `internal/srv`, `internal/web`, and `internal/cli`. The root
+  package stays component-agnostic.
 - **Evolution:** Packages in this organization typically end up as a Google
   Cloud Run microservice, sometimes accompanied by a CLI helper that calls
   the service over its API.
