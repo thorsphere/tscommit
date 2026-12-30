@@ -15,9 +15,8 @@ import (
 	"io"            // Import the io package for bounded body reads.
 	"mime"          // Import the mime package to check the incoming media type.
 	"net/http"      // Import the net/http package for requests and responses.
-	"net/url"       // Import the net/url package to validate Origin headers.
 	"os"            // Import the os package to identify net/os timeouts.
-	"strings"       // Import the strings package to validate results and compare hosts.
+	"strings"       // Import the strings package to validate results.
 
 	"github.com/thorsphere/lpsrv"                 // Import the lpsrv package for JSON response writing.
 	"github.com/thorsphere/tsaiclient"            // Import the tsaiclient package for the upstream response contract.
@@ -40,57 +39,12 @@ var upstreamClient = &http.Client{
 // sendRequest forwards a request to the API. Tests replace it to avoid external HTTP calls.
 var sendRequest = upstreamClient.Do
 
-// isSameOriginRequest reports whether r carries same-origin Fetch Metadata or
-// an Origin header matching the request host.
-func isSameOriginRequest(r *http.Request) bool {
-	// Read browser CSRF protection headers.
-	fetchSite := r.Header.Get("Sec-Fetch-Site")
-	origin := r.Header.Get("Origin")
-	// Fail closed when neither Fetch Metadata nor Origin is present.
-	if fetchSite == "" && origin == "" {
-		// Reject requests without same-origin browser metadata.
-		return false
-	}
-	// Reject requests marked as cross-site or same-site by Fetch Metadata.
-	if fetchSite != "" && fetchSite != "same-origin" {
-		// Reject non-same-origin requests.
-		return false
-	}
-	// Validate the Origin header against the request host when present.
-	// Allow Origin: null only when Fetch Metadata confirms the request is same-origin,
-	// as Firefox sends Origin: null under Referrer-Policy: no-referrer.
-	if origin != "" && !(fetchSite == "same-origin" && strings.EqualFold(origin, "null")) {
-		// Parse the supplied Origin value without echoing it.
-		u, err := url.Parse(origin)
-		// Require a bare HTTP/HTTPS origin matching r.Host.
-		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || !strings.EqualFold(u.Host, r.Host) {
-			// Reject mismatched or malformed origins.
-			return false
-		}
-	}
-	// Allow the verified same-origin request.
-	return true
-}
-
 // proxyGeneration returns a handler that relays one authenticated generation
 // request to endpoint using the server-side apiToken without exposing upstream
 // headers, credentials, or error bodies to the browser.
 func proxyGeneration(endpoint, apiToken string) http.HandlerFunc {
 	// Return a handler bound to the configured API endpoint and server-side token.
 	return func(w http.ResponseWriter, r *http.Request) {
-		// Do not cache generated messages or authorization failures.
-		w.Header().Set("Cache-Control", "no-store")
-		// Prevent browsers from interpreting the generation response as another type.
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		// Suppress Referer headers on any response handling.
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		// Enforce same-origin CSRF checks before reading the request body.
-		if !isSameOriginRequest(r) {
-			// Reject cross-site or metadata-less generation requests.
-			http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
-			// Stop before reading the request body.
-			return
-		}
 		// Require JSON instead of accepting a cross-origin HTML form submission.
 		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		// Reject any other media type before reading the request.
