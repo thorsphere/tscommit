@@ -200,7 +200,7 @@
   signOut?.addEventListener("click", async () => {
     signOut.disabled = true;
     try {
-      const response = await fetch("/auth/logout", {
+      const response = await fetch("/id/logout", {
         method: "POST",
         mode: "same-origin",
         credentials: "same-origin",
@@ -212,7 +212,7 @@
         signOut.disabled = false;
         return;
       }
-      window.location.assign("/auth/signed-out");
+      window.location.assign("/signed-out");
     } catch {
       status.textContent = "Could not sign out. Check your connection and try again.";
       signOut.disabled = false;
