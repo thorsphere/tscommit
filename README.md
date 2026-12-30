@@ -143,7 +143,7 @@ Apply this commit? [Y/e/r/n] (Y=commit, e=edit, r=regenerate, n=cancel):
 ### Browser frontend
 
 Open `/` on the running web frontend in your browser. Unauthenticated requests
-redirect to `/auth/login`, which signs you in through Pocket ID using
+redirect to `/id/login`, which signs you in through Pocket ID using
 Authorization Code Flow with PKCE (`S256`). Access is controlled by Pocket
 ID's Allowed User Groups on the configured OIDC client. Once signed in, paste
 the output of `git diff --staged -W` and click **Generate message** — no
@@ -159,8 +159,8 @@ Low, Moderate, or High). The score reflects how clearly the diff conveys
 intent, not whether the message is correct.
 Review the message before copying it into your Git workflow; the browser
 does not create a commit. If the encoded request exceeds 128 KiB, send a
-smaller diff. Use **Sign out** to clear the session cookie and return to
-`/auth/login`.
+smaller diff. Use **Sign out** to clear the session cookie and navigate to
+`/signed-out`, where you can sign back in via `/id/login`.
 
 The browser sends same-origin requests with its signed session cookie to
 `POST /commit/generate` on `cmd/web`. `cmd/web` validates the session and
