@@ -20,6 +20,7 @@ import (
 	"github.com/thorsphere/tscommit/internal/api" // Import the api package for the upstream route and size limit.
 	"github.com/thorsphere/tscommit/internal/web" // Import the web package and its HTTP seam.
 	"github.com/thorsphere/tserr"                 // Import the tserr package for error assertions.
+	"github.com/thorsphere/tsweb"                 // Import the tsweb package for default security header constants.
 )
 
 // errReadCloser is an io.ReadCloser that returns scripted read and close errors
@@ -229,7 +230,10 @@ func TestProxyGeneration(t *testing.T) {
 			if !tc.noSession {
 				checkString(t, "Cache-Control", w.Header().Get("Cache-Control"), "no-store")
 				checkString(t, "X-Content-Type-Options", w.Header().Get("X-Content-Type-Options"), "nosniff")
+				checkString(t, "X-Frame-Options", w.Header().Get("X-Frame-Options"), "DENY")
 				checkString(t, "Referrer-Policy", w.Header().Get("Referrer-Policy"), "no-referrer")
+				checkString(t, "Cross-Origin-Resource-Policy", w.Header().Get("Cross-Origin-Resource-Policy"), "same-origin")
+				checkString(t, "Strict-Transport-Security", w.Header().Get("Strict-Transport-Security"), tsweb.DefaultHSTS)
 			}
 			// Confirm redirects are not passed back to the browser.
 			checkString(t, "Location", w.Header().Get("Location"), "")
