@@ -9,6 +9,7 @@ require (
 	github.com/thorsphere/tserr v1.22.0
 	github.com/thorsphere/tslog v1.4.2
 	github.com/thorsphere/tsoidc v1.0.0
+	github.com/thorsphere/tsweb v1.0.1
 )
 
 require (
