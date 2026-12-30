@@ -20,14 +20,12 @@ import (
 	"github.com/thorsphere/tscommit/internal/api" // Import the api package for the upstream generation path.
 	"github.com/thorsphere/tserr"                 // Import the tserr package for configuration errors.
 	"github.com/thorsphere/tsoidc"                // Import the tsoidc package for authentication handlers and middleware.
+	"github.com/thorsphere/tsweb"                 // Import the tsweb package for the shared web shell and CSRF middleware.
 )
 
-// Frontend health route, auth routes, environment variables, and request budgets.
+// Frontend environment variables and request budgets.
 const (
-	healthPath     = "/web/healthz"                                // The frontend liveness endpoint on Cloud Run.
-	loginPath      = "/auth/login"                                 // The OIDC login initiation endpoint.
-	callbackPath   = "/id/callback"                                // The OIDC authorization callback endpoint.
-	logoutPath     = "/auth/logout"                                // The session logout endpoint.
+	appName        = "tscommit"                                    // The display name rendered on the shared signed-out page.
 	serviceURLEnv  = "TSCOMMIT_SERVICE_URL"                        // The environment variable for the API origin.
 	apiTokenEnv    = "API_TOKEN"                                   // The environment variable for the server-side API bearer token.
 	upstreamTime   = tscommit.MaxGenerateDuration + 30*time.Second // The outbound deadline, above the API request budget.
@@ -75,14 +73,6 @@ func parseUpstreamEndpoint(origin string) (string, error) {
 	return u.String(), nil
 }
 
-// redirectToLogin responds with a non-cacheable redirect to the OIDC login route.
-func redirectToLogin(w http.ResponseWriter, r *http.Request) {
-	// Prevent caching of auth redirects.
-	w.Header().Set("Cache-Control", "no-store")
-	// Redirect unauthenticated page and asset requests to start login.
-	http.Redirect(w, r, loginPath, http.StatusFound)
-}
-
 // NewHandler returns the frontend routes for origin secured by auth and
 // backed by apiToken, or an error if any configuration argument is invalid or
 // the embedded page cannot be rendered.
@@ -104,21 +94,22 @@ func NewHandler(origin, apiToken string, auth *tsoidc.Authenticator) (http.Handl
 		// Report the missing authenticator dependency.
 		return nil, tserr.Empty("OIDC authenticator")
 	}
+	// Wrap the generation proxy with same-origin CSRF validation and baseline security headers.
+	proxyHandler, err := tsweb.RequireSameOrigin(proxyGeneration(endpoint, apiToken), tsweb.SameOriginConfig{})
+	// Fail construction if the CSRF middleware cannot be initialized.
+	if err != nil {
+		// Return the middleware construction error.
+		return nil, err
+	}
 	// Allocate a router isolated from the API server.
 	mux := http.NewServeMux()
-	// Install the embedded page and assets behind the session middleware.
+	// Install the shared web shell, OIDC routes, health probe, and embedded frontend assets.
 	if err := registerWebRoutes(mux, auth); err != nil {
 		// Do not serve a partial frontend.
 		return nil, err
 	}
-	// Register a local liveness probe that does not require authentication or call the API.
-	mux.Handle(healthPath, lpsrv.HealthHandler())
-	// Register the OIDC authentication lifecycle endpoints.
-	mux.HandleFunc("GET "+loginPath, auth.HandleLogin)
-	mux.HandleFunc("GET "+callbackPath, auth.HandleCallback)
-	mux.HandleFunc("POST "+logoutPath, auth.HandleLogout)
 	// Accept generation only via POST with a valid session, forwarding to the configured upstream.
-	mux.Handle("POST "+api.GeneratePath, auth.RequireSession(proxyGeneration(endpoint, apiToken), nil))
+	mux.Handle("POST "+api.GeneratePath, auth.RequireSession(proxyHandler, nil))
 	// Return the standalone frontend router.
 	return mux, nil
 }
