@@ -10,17 +10,14 @@ package web
 import (
 	"context"  // Import the context package for graceful shutdown.
 	"net/http" // Import the net/http package for handler routing.
-	"net/url"  // Import the net/url package for validating the upstream origin.
-	"strconv"  // Import the strconv package for validating explicit port numbers.
-	"strings"  // Import the strings package for checking the configured origin.
+	"strings"  // Import the strings package for trimming environment values.
 	"time"     // Import the time package for timeout margins.
 
-	"github.com/thorsphere/lpsrv"                 // Import the lpsrv package for Cloud Run and health handling.
+	"github.com/thorsphere/lpsrv"                 // Import the lpsrv package for Cloud Run lifecycle, origin parsing, and CSRF middleware.
 	"github.com/thorsphere/tscommit"              // Import the tscommit package for the generation time budget.
 	"github.com/thorsphere/tscommit/internal/api" // Import the api package for the upstream generation path.
 	"github.com/thorsphere/tserr"                 // Import the tserr package for configuration errors.
 	"github.com/thorsphere/tsoidc"                // Import the tsoidc package for authentication handlers and middleware.
-	"github.com/thorsphere/tsweb"                 // Import the tsweb package for the shared web shell and CSRF middleware.
 )
 
 // Frontend environment variables and request budgets.
@@ -39,38 +36,15 @@ var runServer = lpsrv.RunContext
 // trailing slash) and returns the full upstream generation endpoint URL, or an
 // error without echoing the supplied URL.
 func parseUpstreamEndpoint(origin string) (string, error) {
-	// Parse the configured origin without exposing possibly sensitive parse errors.
-	u, err := url.Parse(origin)
-	// Require a bare origin with at most a trailing slash and no opaque, credential, query, or fragment components.
-	if err != nil || u.Opaque != "" || u.Hostname() == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || strings.Contains(origin, "#") || (u.EscapedPath() != "" && u.EscapedPath() != "/") {
-		// Report the contract without repeating the supplied URL.
-		return "", tserr.InvalidFormat(&tserr.InvalidFormatArgs{F: serviceURLEnv, Detail: "must be a bare API origin without credentials, path, query, or fragment"})
+	// Validate and canonicalize the upstream service origin.
+	base, err := lpsrv.ParseServiceOrigin(serviceURLEnv, origin)
+	// Return the sanitized validation error when the origin violates the contract.
+	if err != nil {
+		// Propagate the sanitized origin error.
+		return "", err
 	}
-	// Reject an empty or out-of-range explicit port at startup.
-	if port := u.Port(); port != "" {
-		// Parse the port number in base 10.
-		n, err := strconv.Atoi(port)
-		// Require a valid TCP port in [1, 65535].
-		if err != nil || n < 1 || n > 65535 {
-			// Report the invalid port without echoing origin.
-			return "", tserr.InvalidFormat(&tserr.InvalidFormatArgs{F: serviceURLEnv, Detail: "must use a valid TCP port between 1 and 65535"})
-		}
-	}
-	// Normalize scheme and hostname case before checking transport rules.
-	scheme := strings.ToLower(u.Scheme)
-	// Normalize hostname case for loopback comparison.
-	host := strings.ToLower(u.Hostname())
-	// Allow cleartext only for explicit loopback addresses used in local development.
-	if scheme != "https" && !(scheme == "http" && (host == "localhost" || host == "127.0.0.1" || host == "::1")) {
-		// Reject sending the bearer token and diff over remote cleartext HTTP.
-		return "", tserr.InvalidFormat(&tserr.InvalidFormatArgs{F: serviceURLEnv, Detail: "must use HTTPS except for local loopback development"})
-	}
-	// Store the normalized scheme so the constructed endpoint is canonical.
-	u.Scheme = scheme
-	// Replace the optional trailing slash with the shared upstream route.
-	u.Path = api.GeneratePath
-	// Return the validated generation endpoint URL.
-	return u.String(), nil
+	// Append the shared upstream generation route to the canonical origin.
+	return base + api.GeneratePath, nil
 }
 
 // NewHandler returns the frontend routes for origin secured by auth and
@@ -95,7 +69,7 @@ func NewHandler(origin, apiToken string, auth *tsoidc.Authenticator) (http.Handl
 		return nil, tserr.Empty("OIDC authenticator")
 	}
 	// Wrap the generation proxy with same-origin CSRF validation and baseline security headers.
-	proxyHandler, err := tsweb.RequireSameOrigin(proxyGeneration(endpoint, apiToken), tsweb.SameOriginConfig{})
+	proxyHandler, err := lpsrv.RequireSameOrigin(proxyGeneration(endpoint, apiToken), lpsrv.SameOriginConfig{})
 	// Fail construction if the CSRF middleware cannot be initialized.
 	if err != nil {
 		// Return the middleware construction error.
