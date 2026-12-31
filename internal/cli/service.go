@@ -14,11 +14,10 @@ import (
 	"fmt"           // Import the fmt package for HTTP status diagnostics.
 	"io"            // Import the io package for bounded response reads.
 	"net/http"      // Import the http package for outbound service calls.
-	"net/url"       // Import the url package for validating the service origin.
 	"strings"       // Import the strings package for validating configuration and messages.
 	"time"          // Import the time package for the HTTP timeout margin.
 
-	"github.com/thorsphere/lpsrv"                 // Import the lpsrv package for environment and bearer token validation.
+	"github.com/thorsphere/lpsrv"                 // Import the lpsrv package for environment, service origin, and bearer token validation.
 	"github.com/thorsphere/tsaiclient"            // Import the tsaiclient package for decoding the structured response.
 	"github.com/thorsphere/tscommit"              // Import the tscommit package for the generation time budget.
 	"github.com/thorsphere/tscommit/internal/api" // Import the api package for the shared generation contract.
@@ -38,7 +37,7 @@ const apiTokenEnv = "TSCOMMIT_API_TOKEN"
 
 // serviceClient holds the validated generation URL and bearer credentials.
 type serviceClient struct {
-	endpoint string // The full HTTPS generation endpoint.
+	endpoint string // The full generation endpoint URL.
 	token    string // The bearer token for the service.
 }
 
@@ -56,7 +55,7 @@ var serviceHTTP = &http.Client{
 var sendRequest = serviceHTTP.Do
 
 // newServiceClient returns a client for the configured service, or an error
-// if the HTTPS origin or bearer token is missing or invalid.
+// if the service origin or bearer token is missing or invalid.
 func newServiceClient() (*serviceClient, error) {
 	// Read the configured service origin.
 	origin, err := lpsrv.RequireEnv(serviceUrlEnv)
@@ -64,11 +63,11 @@ func newServiceClient() (*serviceClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Parse the origin without retaining parse errors that could expose credentials.
-	u, err := url.Parse(strings.TrimSpace(origin))
-	// Require a bare HTTPS origin, with at most a trailing slash.
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || strings.Contains(origin, "#") || (u.EscapedPath() != "" && u.EscapedPath() != "/") {
-		return nil, tserr.InvalidFormat(&tserr.InvalidFormatArgs{F: serviceUrlEnv, Detail: "must be an HTTPS origin without credentials, a path, query, or fragment"})
+	// Validate and canonicalize the bare service origin without echoing raw input.
+	base, err := lpsrv.ParseServiceOrigin(serviceUrlEnv, origin)
+	// Fail if the origin violates the transport or URL contract.
+	if err != nil {
+		return nil, err
 	}
 	// Read the application bearer token.
 	token, err := lpsrv.RequireEnv(apiTokenEnv)
@@ -80,10 +79,8 @@ func newServiceClient() (*serviceClient, error) {
 	if err := lpsrv.ValidateBearerToken(token); err != nil {
 		return nil, tserr.Op(&tserr.OpArgs{Op: "validate", Fn: apiTokenEnv, Err: err})
 	}
-	// Set the generation endpoint on the validated origin.
-	u.Path = api.GeneratePath
-	// Return the configured client.
-	return &serviceClient{endpoint: u.String(), token: token}, nil
+	// Return the configured client with the shared generation path appended.
+	return &serviceClient{endpoint: base + api.GeneratePath, token: token}, nil
 }
 
 // fitServiceDiff returns diff unchanged if its JSON payload fits the API limit.
