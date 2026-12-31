@@ -17,10 +17,10 @@ import (
 	"strings"           // Import the strings package for body fixtures and leak checks.
 	"testing"           // Import the testing package for table-driven tests.
 
+	"github.com/thorsphere/lpsrv"                 // Import the lpsrv package for default security header constants.
 	"github.com/thorsphere/tscommit/internal/api" // Import the api package for the upstream route and size limit.
 	"github.com/thorsphere/tscommit/internal/web" // Import the web package and its HTTP seam.
 	"github.com/thorsphere/tserr"                 // Import the tserr package for error assertions.
-	"github.com/thorsphere/tsweb"                 // Import the tsweb package for default security header constants.
 )
 
 // errReadCloser is an io.ReadCloser that returns scripted read and close errors
@@ -233,7 +233,7 @@ func TestProxyGeneration(t *testing.T) {
 				checkString(t, "X-Frame-Options", w.Header().Get("X-Frame-Options"), "DENY")
 				checkString(t, "Referrer-Policy", w.Header().Get("Referrer-Policy"), "no-referrer")
 				checkString(t, "Cross-Origin-Resource-Policy", w.Header().Get("Cross-Origin-Resource-Policy"), "same-origin")
-				checkString(t, "Strict-Transport-Security", w.Header().Get("Strict-Transport-Security"), tsweb.DefaultHSTS)
+				checkString(t, "Strict-Transport-Security", w.Header().Get("Strict-Transport-Security"), lpsrv.DefaultHSTS)
 			}
 			// Confirm redirects are not passed back to the browser.
 			checkString(t, "Location", w.Header().Get("Location"), "")
