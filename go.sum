@@ -1,7 +1,7 @@
 github.com/thorsphere/lpcli v1.0.4 h1:AeJhc6I1lowGHrQbTw/G3TTvOCiRrf+yMMiJz96Md4M=
 github.com/thorsphere/lpcli v1.0.4/go.mod h1:a2aomo450H3XGl0VekrUjGV91Io9Wj0/XyncC1x2+oI=
-github.com/thorsphere/lpsrv v1.0.1 h1:9t52w6i55+e3j8cR2OjgLf1LkvDTG3fhsleOm7L9Itg=
-github.com/thorsphere/lpsrv v1.0.1/go.mod h1:IgjJWwmbOuDuc9mpWnEbrXZtEMo50FhULl57OuubGCE=
+github.com/thorsphere/lpsrv v1.0.2 h1:ZRSKgm0Jt+NFmjJvuM1r04Vr2CzTLMgypA9uha5m6cA=
+github.com/thorsphere/lpsrv v1.0.2/go.mod h1:klR8p5B5U42GYVdxxQ0NCuTvgHbDYn+0Oj/d6DhvlLI=
 github.com/thorsphere/lpstats v1.6.3 h1:zN6AfZrYOYjbUtTbo1VIYAywMDqBAwPT6uaY72x5uQ0=
 github.com/thorsphere/lpstats v1.6.3/go.mod h1:2FQo16svXojTWo1g52kY0NLMMvbiCYOQ3dD0EyRCMKE=
 github.com/thorsphere/tsaiclient v1.0.6 h1:Nsze1gfqS9V04pbeTallzcLoTXcmUapTkvSYh5/JojA=
@@ -12,7 +12,7 @@ github.com/thorsphere/tsfio v1.9.1 h1:4QI3CMh9o0/v4xrHdIoNa4tUfBaMGiV/IBujf5vaCn
 github.com/thorsphere/tsfio v1.9.1/go.mod h1:W7Wl6C+2KMEeTyWjAhgb258bs+P7TvxtUHk2vrl+xGg=
 github.com/thorsphere/tslog v1.4.2 h1:9pEpspUGZuoYZOOEWLDnf7pE+BHYWgvISqCe+cN7LsE=
 github.com/thorsphere/tslog v1.4.2/go.mod h1:5EpHS3MPW7CVuT9X00bBzXlSy+mbb6d4zY/s4uyPF4A=
-github.com/thorsphere/tsoidc v1.0.0 h1:Fe9Lqub+Fn5H8pIfSZp1+k9BjUOXnAXvBmRVR6xfcoU=
-github.com/thorsphere/tsoidc v1.0.0/go.mod h1:5mgzyDS5t5b/cyJJmWudSvX+yMqDh/YEbVJ9LRpxf6o=
-github.com/thorsphere/tsweb v1.0.1 h1:vLyySwpxDfxgZcbnOqHp4vkD9JdTJpSwsIU2FeMj5gE=
-github.com/thorsphere/tsweb v1.0.1/go.mod h1:1RvpVunNr871zTWeGChnOmkdzfS3tf5rOM/G2nFrQq0=
+github.com/thorsphere/tsoidc v1.0.1 h1:C3ZGbM/MaTrQcLbHpGJDQOiaZXbLc6V9YQVkyDMTlR8=
+github.com/thorsphere/tsoidc v1.0.1/go.mod h1:cbF7cuTvncjHv99d4BNZV9M8ERiGvarLZ4M7H78dEso=
+github.com/thorsphere/tsweb v1.0.2 h1:ldlZQdalN7KQIqJGngpvrO0994pC3Dwg4JkPOF6pl8Y=
+github.com/thorsphere/tsweb v1.0.2/go.mod h1:9zNAVxAVQkirpLYgYb4lNaj3NAD8+wGVb/CjriLcERA=
