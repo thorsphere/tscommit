@@ -214,7 +214,7 @@ files.
 
 | Variable | Required | Description |
 | :--- | :--- | :--- |
-| `TSCOMMIT_SERVICE_URL` | CLI and frontend | Base HTTPS URL of the deployed API (no path, query, or fragment). Both append `/commit/generate`. The frontend also accepts loopback HTTP (`localhost`, `127.0.0.1`, `::1`) for local development. |
+| `TSCOMMIT_SERVICE_URL` | CLI and frontend | Base HTTPS URL of the deployed API (no path, query, or fragment). Both append `/commit/generate` and also accept loopback HTTP (`localhost`, `127.0.0.1`, `::1`) for local development. |
 | `TSCOMMIT_API_TOKEN` | CLI | Application bearer token. Use the same value as `API_TOKEN` on the deployed service. |
 | `API_TOKEN` | Service and frontend | Application bearer token accepted by `cmd/srv` and injected server-side by `cmd/web` when proxying `POST /commit/generate`. |
 | `OPENROUTER_API_KEY` | Service and direct library users | OpenRouter credential. Keep it out of the CLI and frontend environments. |
