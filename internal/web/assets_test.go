@@ -14,10 +14,11 @@ import (
 	"strings"           // Import the strings package for checking asset content and headers.
 	"testing"           // Import the testing package for table-driven route tests.
 
+	"github.com/thorsphere/lpsrv"                 // Import the lpsrv package for default security header constants.
 	"github.com/thorsphere/tscommit/internal/api" // Import the api package for the shared frontend contract.
 	"github.com/thorsphere/tscommit/internal/web" // Import the web package under test.
 	"github.com/thorsphere/tserr"                 // Import the tserr package for test diagnostics.
-	"github.com/thorsphere/tsweb"                 // Import the tsweb package for default header and route constants.
+	"github.com/thorsphere/tsweb"                 // Import the tsweb package for default cache and route constants.
 )
 
 // expectedCSP is the exact Content-Security-Policy expected on all frontend asset responses.
@@ -138,7 +139,7 @@ func TestWebRoutes(t *testing.T) {
 				// Verify browsing context isolation on document responses.
 				checkString(t, "Cross-Origin-Opener-Policy", w.Header().Get("Cross-Origin-Opener-Policy"), "same-origin")
 				// Verify HSTS enforcement.
-				checkString(t, "Strict-Transport-Security", w.Header().Get("Strict-Transport-Security"), tsweb.DefaultHSTS)
+				checkString(t, "Strict-Transport-Security", w.Header().Get("Strict-Transport-Security"), lpsrv.DefaultHSTS)
 				// Verify the expected cache policy for private vs public assets.
 				checkString(t, "Cache-Control", w.Header().Get("Cache-Control"), tc.cacheControl)
 				// Verify that outbound requests omit the Referer header.
