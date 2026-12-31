@@ -10,8 +10,10 @@ This repository is developed using AI-assisted engineering with strict human ove
 - **Layout:** Component-specific logic lives in `internal/` packages; binaries
   under `cmd/` are thin entry points. Current mapping: `cmd/srv` (Cloud Run
   API) → `internal/srv` (HTTP server); `cmd/web` (Cloud Run frontend) →
-  `internal/web` (browser UI and API forwarding) + `github.com/thorsphere/tsweb`
-  (shared web shell, security headers, and CSRF protection) +
+  `internal/web` (browser UI and API forwarding) + `github.com/thorsphere/lpsrv`
+  (HTTP server lifecycle, baseline security headers, same-origin CSRF
+  protection, and service origin validation) + `github.com/thorsphere/tsweb`
+  (shared web shell and document security headers) +
   `github.com/thorsphere/tsoidc` (Pocket ID OIDC authentication and stateless
   cookies); `cmd/cli` (CLI helper) → `internal/cli` (interactive workflow) +
   `internal/git` (git subprocess layer); `internal/api` holds the HTTP contract
